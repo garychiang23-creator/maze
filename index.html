@@ -932,11 +932,31 @@ const keys = Object.create(null);
 let actx = null;
 let sfxOn = true;
 function initAudio() {
+  if (sfxOn) unmuteIOS();
   if (actx) { if (actx.state === 'suspended' && actx.resume) actx.resume(); return; }
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (AC) actx = new AC();
   } catch (e) { actx = null; }
+}
+/* iPhone 的網頁聲音預設跟著側邊靜音開關走（開著靜音就完全沒聲音）。把聲音模式設成「播放」才會照樣出聲：
+   iOS 17 起用 navigator.audioSession；沒有這個功能的舊版 iOS，改成循環播一段無聲音檔來切換（要在點擊裡才播得動）。
+   代價：手機上正在放的音樂會被暫停，所以音效關掉時不切換。 */
+let unmuteTag = null;
+function unmuteIOS() {
+  try { if (navigator.audioSession) { navigator.audioSession.type = 'playback'; return; } } catch (e) {}
+  if (!unmuteTag) {
+    const ios = /iP(hone|od|ad)/.test(navigator.platform || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (!ios || typeof Audio === 'undefined') return;
+    const n = 4000, v = new DataView(new ArrayBuffer(44 + n)), w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true);
+    for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+    unmuteTag = new Audio(URL.createObjectURL(new Blob([v], { type: 'audio/wav' })));
+    unmuteTag.loop = true;
+    unmuteTag.setAttribute('x-webkit-airplay', 'deny');
+  }
+  if (unmuteTag.paused) unmuteTag.play().catch(() => {});
 }
 function tone(freq, dur, type, vol, sweepTo) {
   if (!sfxOn || !actx || actx.state === 'suspended') return;
@@ -1025,7 +1045,7 @@ function resetProgress() {
    跳過整條重新設計的難度曲線 —— 所以由程式主動作廢，不要求玩家自己去清。
    ⚠ 動到 LEVELS 內容時，LEVELS_VERSION 要 +1。 */
 const LEVELS_VERSION = 5;
-const APP_VERSION = 'v10';     // 與 sw.js 的 CACHE 版本同步，顯示在主畫面底部供回報用
+const APP_VERSION = 'v11';     // 與 sw.js 的 CACHE 版本同步，顯示在主畫面底部供回報用
 let progressWiped = false;
 function migrateProgress() {
   const savedVer = parseInt(lsGet('maze_lv_ver', '0'), 10) || 0;
@@ -1997,7 +2017,7 @@ function act(a, el) {
   else if (a === 'retry') startGame(level);
   else if (a === 'resume') { state = 'playing'; hideOverlay(); }
   else if (a === 'recal') { recalibrate(); }
-  else if (a === 'sfx') { sfxOn = !sfxOn; lsSet('maze_sfx', sfxOn ? '1' : '0'); if (sfxOn) tone(660, 0.1, 'triangle', 0.12); showSettings(); }
+  else if (a === 'sfx') { sfxOn = !sfxOn; lsSet('maze_sfx', sfxOn ? '1' : '0'); if (sfxOn) { unmuteIOS(); tone(660, 0.1, 'triangle', 0.12); } showSettings(); }
   else if (a === 'reset') {
     if (!resetArmed) { resetArmed = true; showSettings(); }        // 第一次只是舉起，不動資料
     else { resetProgress(); resetArmed = false; showTitle(); }     // 再按一次才真的清
