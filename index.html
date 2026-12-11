@@ -3,142 +3,213 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<meta name="theme-color" content="#15120d">
+<meta name="theme-color" id="tc" content="#15120d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
 <title>迷宮球 TILT MAZE</title>
 <style>
-  /* ── 一組配色，全畫面共用 ──
-     v9 以前選單是 GitHub 那種冷藍灰（#0b0e14），盤面卻是暖木色 —— 兩套互不相干的色系
-     擺在同一個 app 裡，每次從選單切進遊戲都像換了一個產品。現在全部統一在暖色軸上，
-     選單的底色就是盤面周圍的底色。 */
+  /* ── 配色 ──
+     每一章換一組（THEMES），由 setTheme() 改下面這幾個變數，選單和盤面永遠是同一套。
+     這裡寫的是第 1 章的值，載入的第一瞬間用。 */
   :root {
-    --bg:#15120d; --surface:#221d16; --surface-2:#2b241b; --line:#3b3327;
-    --text:#f2ece0; --dim:#a1937c; --faint:#6d624f;
-    --gold:#e8b93a; --gold-ink:#1d1606; --danger:#d9705c;
-    --r:14px;
+    --bg:#15120d; --surface:#2a2115; --surface-2:#423420; --line:#54422a; --wall:#6f5638; --floor:#f2e8d2;
+    --text:#f7f1e4; --dim:rgba(247,241,228,.68); --faint:rgba(247,241,228,.42);
+    --gold:#f2b632; --gold-ink:#241804; --danger:#e0745c;
+    --ox:20px; --oy:60px; --bs:350px;
+    --r:16px;
     --sat:env(safe-area-inset-top); --sab:env(safe-area-inset-bottom);
     --sal:env(safe-area-inset-left); --sar:env(safe-area-inset-right);
   }
   * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html,body { height:100%; overflow:hidden; background:var(--bg); color:var(--text);
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC","PingFang TC",sans-serif;
-    -webkit-font-smoothing:antialiased; }
-  #cv { display:block; width:100%; height:100%; touch-action:none; }
+    -webkit-font-smoothing:antialiased; -webkit-user-select:none; user-select:none; touch-action:none; overscroll-behavior:none; }
+  body { transition:background .5s; }
+  #cv { position:fixed; display:block; touch-action:none; will-change:transform; }
 
-  /* 安全區探針：CSS 有 env()，JS 沒有。用兩個看不見的元素把 env() 換算成可量的高度，
-     resize() 讀它們來決定 HUD 與盤面的位置（見 readSafeInsets）。 */
+  /* 安全區探針：CSS 有 env()，JS 沒有。用兩個看不見的元素把 env() 換算成可量的高度（見 readSafeInsets）。 */
   #sa-t,#sa-b { position:fixed; left:0; width:0; visibility:hidden; pointer-events:none; }
   #sa-t { top:0; height:var(--sat); }
   #sa-b { bottom:0; height:var(--sab); }
 
-  /* ── 遊戲中的固定按鍵 ──
-     ⚠ v9 以前手機上完全沒有辦法暫停（只綁了鍵盤 P）。這是真正的功能缺口，不是美化。
-     44×44 是可靠的最小點擊區。 */
-  #hudbar { position:fixed; top:0; left:0; right:0; z-index:5; pointer-events:none;
-    padding:calc(var(--sat) + 6px) calc(var(--sar) + 10px) 0 calc(var(--sal) + 10px); }
-  #hudbar.hidden { display:none; }
-  #pause { pointer-events:auto; width:44px; height:44px; border:none; background:transparent;
-    display:flex; align-items:center; justify-content:center; gap:5px; cursor:pointer;
-    border-radius:12px; transition:background .12s; }
-  #pause:active { background:rgba(255,255,255,.07); }
-  #pause i { display:block; width:4px; height:16px; border-radius:2px; background:var(--dim); }
+  /* ── 遊戲中：上面一條（暫停、關卡、星等），盤面下面（說明、水平儀、時間） ── */
+  #hudbar { position:fixed; top:0; left:0; right:0; z-index:5; pointer-events:none; display:flex; align-items:center; gap:6px;
+    padding:calc(var(--sat) + 6px) calc(var(--sar) + 16px) 0 calc(var(--sal) + 8px); }
+  #hudbar.hidden,#side.hidden { display:none; }
+  #pause { pointer-events:auto; width:44px; height:44px; margin:0; padding:0; border:none; background:transparent; flex:none;
+    display:flex; align-items:center; justify-content:center; gap:5px; border-radius:12px; }
+  #pause:active { background:rgba(255,255,255,.09); }
+  #pause i { display:block; width:5px; height:18px; border-radius:2px; background:var(--text); }
+  #h-num { font-size:20px; font-weight:800; font-variant-numeric:tabular-nums; }
+  #h-name { font-size:14px; color:var(--dim); flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-left:4px; }
+  #h-star { font-size:19px; letter-spacing:2px; color:var(--gold); white-space:nowrap; }
+  #side { position:fixed; left:0; right:0; top:calc(var(--oy) + var(--bs) + 8px); bottom:calc(var(--sab) + 10px); z-index:4; pointer-events:none;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:12px; padding:0 22px; }
+  #card { display:none; }
+  #card.on { display:block; }
+  #card .c-ch { font-size:12px; letter-spacing:.14em; color:var(--faint); }
+  #card .c-t { font-size:25px; font-weight:800; margin:5px 0 4px; }
+  #card .c-tip { font-size:14px; line-height:1.6; color:var(--dim); max-width:320px; margin:0 auto; }
+  #card .c-go { font-size:16px; font-weight:700; color:var(--gold); margin-top:14px; animation:breathe 1.5s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity:.4; } }
+  #lvl { position:relative; width:92px; height:92px; border-radius:50%; border:2px solid var(--line); background:var(--surface); flex:none; }
+  #lvl:before { content:""; position:absolute; inset:31px; border-radius:50%; border:2px solid var(--line); }
+  #bub { position:absolute; left:50%; top:50%; width:24px; height:24px; margin:-12px; border-radius:50%; background:var(--gold); }
+  #h-time { font-size:14px; color:var(--dim); font-variant-numeric:tabular-nums; }
+  /* 用手指拖的時候，按下去的地方就是搖桿 */
+  #joy { position:fixed; left:0; top:0; width:132px; height:132px; margin:-66px; border-radius:50%; border:2px solid rgba(255,255,255,.35); background:rgba(255,255,255,.06); z-index:6; pointer-events:none; display:none; }
+  #joy.on { display:block; }
+  body.joyed #lvl,body.joyed #h-time { opacity:0; }
+  #joy i { position:absolute; left:50%; top:50%; width:46px; height:46px; margin:-23px; border-radius:50%; background:rgba(255,255,255,.55); }
 
-  /* ── 疊層 ──
-     轉場只有兩個動作：底色淡入、面板往上浮 2%。畫面切換有沒有做動畫，
-     是「一個 app」跟「一疊網頁」最便宜也最明顯的差別。 */
-  #overlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
-    background:rgba(21,18,13,.90); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
-    padding:calc(var(--sat) + 20px) calc(var(--sar) + 20px) calc(var(--sab) + 20px) calc(var(--sal) + 20px);
-    overflow-y:auto; z-index:10; opacity:1; transition:opacity .16s ease; }
-  #overlay.hidden { opacity:0; pointer-events:none; }
-  #panel { width:100%; max-width:400px; text-align:center;
-    animation:rise .26s cubic-bezier(.16,.84,.32,1) both; }
+  /* ── 疊層 ── */
+  #overlay { position:fixed; inset:0; display:flex; background:var(--bg);
+    padding:calc(var(--sat) + 16px) calc(var(--sar) + 18px) calc(var(--sab) + 16px) calc(var(--sal) + 18px);
+    overflow-y:auto; -webkit-overflow-scrolling:touch; touch-action:pan-y; z-index:10; transition:background .5s; }
+  #overlay.hidden { display:none; }
+  /* ⚠ 置中一定用 margin:auto，不要用 align-items:center —— 內容比畫面高的時候，
+     置中會把上半截推到捲不到的地方（v11 的「選擇關卡」標題就是這樣被切掉的）。 */
+  #panel { width:100%; max-width:420px; margin:auto; text-align:center; animation:rise .26s cubic-bezier(.16,.84,.32,1) both; }
+  #overlay.big #panel { max-width:880px; }
   @keyframes rise { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:none; } }
-  @media (prefers-reduced-motion:reduce) {
-    #panel { animation:none; } #overlay { transition:none; }
-  }
+  /* 半張：主畫面、過關——盤面留在上面（橫的時候留在左邊）繼續看得到 */
+  #overlay.half { background:none; pointer-events:none; }
+  #overlay.half #panel { pointer-events:auto; margin:auto auto 0; }
+  #overlay.half .box { background:var(--bg); border-radius:24px 24px 0 0; transition:background .5s;
+    margin:0 -18px calc(0px - var(--sab) - 16px); padding:18px 22px calc(var(--sab) + 14px); }
+  body.wide #overlay.half .box { border-radius:24px; margin:0; padding:14px 4px 4px; }
+  body.wide #overlay.half { padding-left:calc(var(--ox) + var(--bs) + 14px); }
+  body.wide #overlay.half #panel { margin:auto; max-width:340px; }
+  @media (prefers-reduced-motion:reduce) { #panel,#card .c-go { animation:none; } }
 
-  /* ── 字級：四階，不要更多 ── */
-  h1 { font-size:32px; font-weight:700; letter-spacing:.04em; line-height:1.15; }
-  .sub { font-size:11px; letter-spacing:.36em; color:var(--dim); margin:8px 0 0;
-    text-transform:uppercase; }
-  .msg { font-size:14px; line-height:1.75; color:var(--dim); white-space:pre-line; }
-  .big { font-size:30px; color:var(--gold); font-weight:700; letter-spacing:.12em; }
-  .sp { height:22px; }
-  .sp-s { height:14px; }
+  h1 { font-size:38px; font-weight:800; letter-spacing:.1em; line-height:1.1; padding-left:.1em; }
+  h2 { font-size:26px; font-weight:800; line-height:1.2; }
+  .sub { font-size:14px; color:var(--dim); margin-top:6px; }
+  .msg { font-size:15px; line-height:1.7; color:var(--dim); white-space:pre-line; }
+  .msg b { color:var(--text); }
+  .hot { color:var(--gold); font-weight:700; }
+  .sp { height:18px; }
+  .sp-s { height:10px; }
+  .stars { font-size:44px; letter-spacing:8px; padding-left:8px; line-height:1.2; color:var(--surface-2); }
+  .stars i { font-style:normal; display:inline-block; }
+  .stars i.on { color:var(--gold); animation:pop .45s cubic-bezier(.2,1.6,.4,1) both; }
+  .stars i:nth-child(2) { animation-delay:.16s !important; }
+  .stars i:nth-child(3) { animation-delay:.32s !important; }
+  @keyframes pop { from { transform:scale(0) rotate(-40deg); } to { transform:none; } }
 
-  /* 進度條：一眼看到「我走到哪、還剩多少」，比一行 ★12/90 直觀 */
-  .prog { height:4px; background:var(--surface-2); border-radius:2px; overflow:hidden; margin:14px 0 4px; }
-  .prog i { display:block; height:100%; background:var(--gold); border-radius:2px;
-    transition:width .4s cubic-bezier(.16,.84,.32,1); }
-  .progtx { display:flex; justify-content:space-between; font-size:11px; color:var(--faint);
-    letter-spacing:.08em; }
+  /* 進度條 */
+  .prog { height:6px; background:var(--surface-2); border-radius:3px; overflow:hidden; margin:0 0 6px; }
+  .prog i { display:block; height:100%; background:var(--gold); border-radius:3px; transition:width .4s cubic-bezier(.16,.84,.32,1); }
+  .progtx { display:flex; justify-content:space-between; font-size:13px; color:var(--dim); margin-bottom:12px; }
 
   /* ── 按鈕 ── */
-  button { font:inherit; font-size:16px; font-weight:500; padding:0 20px; height:52px; width:100%;
-    margin-bottom:10px; background:var(--surface); color:var(--text);
-    border:1px solid var(--line); border-radius:var(--r); cursor:pointer;
-    transition:transform .09s ease, background .12s ease; }
-  button:active { transform:scale(.975); background:var(--surface-2); }
-  button.primary { background:var(--gold); color:var(--gold-ink); border-color:var(--gold); font-weight:600; }
-  button.primary:active { background:#d5a92e; }
-  button.ghost { background:transparent; color:var(--dim); border-color:transparent; height:46px; font-size:15px; }
-  button.ghost:active { background:var(--surface); }
-  button.danger { background:#3a201a; color:#ffb0a0; border-color:#7a4034; font-weight:600; }
+  button { font:inherit; font-size:16px; font-weight:600; padding:0 14px; min-height:52px; width:100%;
+    margin-bottom:10px; background:var(--surface); color:var(--text); border:1px solid var(--line); border-radius:var(--r); cursor:pointer;
+    transition:transform .09s ease, background .12s ease; -webkit-user-select:none; user-select:none; }
+  button:active { transform:scale(.97); background:var(--surface-2); }
+  @media (hover:hover) { button:hover { background:var(--surface-2); } button.primary:hover { background:#ffc94e; } }
+  button.primary { background:var(--gold); color:var(--gold-ink); border-color:var(--gold); font-weight:800; font-size:17px; min-height:56px; }
+  button.primary:active { background:#dba324; }
+  button.ghost { background:transparent; color:var(--dim); border-color:transparent; min-height:44px; font-size:15px; margin:0; }
+  button.danger { background:#4a2019; color:#ffb9ab; border-color:#8a4537; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .two button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; min-height:62px; line-height:1.25; }
+  .two small,.seg small { font-size:12px; font-weight:500; color:var(--dim); }
+  .two small.hot { color:var(--gold); }
+  .links { display:flex; justify-content:center; }
+  .links button { width:auto; padding:0 18px; }
 
-  /* ── 選關：依章節分組 ──
-     20 顆一模一樣的方塊看不出結構。遊戲本來就是「一章教一個機制」設計的，
-     選關畫面沒有把這件事說出來，玩家就說不出第 12 關跟第 14 關差在哪。 */
-  .chap { text-align:left; margin-bottom:20px; }
-  .chap-h { display:flex; align-items:baseline; gap:8px; margin-bottom:9px; padding:0 2px; }
-  .chap-n { font-size:11px; letter-spacing:.2em; color:var(--faint); }
-  .chap-t { font-size:15px; font-weight:600; color:var(--text); }
-  .chap-s { margin-left:auto; font-size:11px; color:var(--gold); letter-spacing:.06em; }
-  .chap.lock .chap-t { color:var(--faint); }
+  /* ── 上面有返回的那種頁 ── */
+  .bar { display:flex; align-items:center; margin-bottom:16px; }
+  .bar h2 { flex:1; }
+  .bar button { width:64px; margin:0; padding:0; text-align:left; }
+  .bar span { width:64px; text-align:right; font-size:14px; color:var(--gold); white-space:nowrap; }
+
+  /* ── 選關：每一關一張小地圖 ── */
+  .chaps { display:grid; gap:22px 34px; grid-template-columns:repeat(auto-fit,minmax(310px,1fr)); }
+  .chap { text-align:left; min-width:0; }
+  .chap-h { display:flex; align-items:baseline; gap:8px; margin-bottom:9px; }
+  .chap-n { width:12px; height:12px; border-radius:4px; background:var(--c); align-self:center; box-shadow:inset 0 0 0 1px rgba(255,255,255,.22); }
+  .chap-t { font-size:17px; font-weight:700; }
+  .chap-u { font-size:13px; color:var(--faint); flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .chap-s { font-size:13px; color:var(--gold); white-space:nowrap; }
   .grid { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; }
-  .lv { padding:9px 0 7px; height:auto; margin:0; font-size:16px; font-weight:600;
-    border-radius:11px; border:1px solid var(--line); background:var(--surface); color:var(--text);
-    font-variant-numeric:tabular-nums; }
-  .lv.lock { color:#4a4234; border-color:#2a2419; background:#1c180f; cursor:default; }
-  .lv.done { border-color:#4d5f3d; }
-  .lv.perfect { border-color:var(--gold); color:var(--gold); }
-  .lv .st { display:block; font-size:9px; letter-spacing:1.5px; line-height:1.5;
-    color:var(--gold); min-height:14px; }
-  .lv.lock .st { color:#4a4234; }
+  .lv { position:relative; padding:4px 4px 2px; min-height:0; margin:0; font-size:13px; border-radius:13px; font-variant-numeric:tabular-nums; overflow:hidden; }
+  .lv canvas { display:block; width:100%; aspect-ratio:1; border-radius:9px; }
+  .lv .lk { display:flex; align-items:center; justify-content:center; width:100%; aspect-ratio:1; border-radius:9px; background:rgba(0,0,0,.22); font-size:17px; color:var(--faint); }
+  .lv.lock { cursor:default; color:var(--faint); background:transparent; }
+  .lv.done { border-color:var(--wall); }
+  .lv.perfect { border-color:var(--gold); }
+  .lv.now { border-color:var(--text); box-shadow:0 0 0 1px var(--text); }
+  .lv .ft { display:flex; align-items:center; justify-content:space-between; padding:2px 3px 1px; line-height:16px; }
+  .lv .st { font-size:9px; color:var(--gold); letter-spacing:.5px; }
+
+  /* ── 換球 ── */
+  .balls { display:grid; grid-template-columns:repeat(auto-fill,minmax(92px,1fr)); gap:10px; }
+  .bl { min-height:0; margin:0; padding:10px 4px 8px; font-size:14px; display:flex; flex-direction:column; align-items:center; gap:5px; }
+  .bl canvas { width:56px; height:56px; }
+  .bl small { font-size:12px; font-weight:500; color:var(--gold); }
+  .bl.lock { color:var(--faint); cursor:default; }
+  .bl.lock canvas { filter:brightness(.16) saturate(0); }
+  .bl.now { border-color:var(--gold); box-shadow:0 0 0 1px var(--gold); }
 
   /* ── 設定 ── */
-  .row { display:flex; align-items:center; gap:12px; font-size:14px; color:var(--dim);
-    margin-bottom:16px; padding:0 2px; }
-  .row b { font-weight:500; color:var(--text); font-variant-numeric:tabular-nums;
-    min-width:30px; text-align:right; }
-  input[type=range] { flex:1; accent-color:var(--gold); height:28px; }
-  .note { font-size:12px; color:var(--faint); line-height:1.7; margin:4px 0 16px; }
+  .row { display:flex; align-items:center; gap:12px; font-size:15px; color:var(--dim); margin-bottom:14px; padding:0 4px; }
+  .row b { font-weight:600; color:var(--text); font-variant-numeric:tabular-nums; min-width:30px; text-align:right; }
+  input[type=range] { flex:1; accent-color:var(--gold); height:32px; }
+  .seg { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .note { font-size:13px; color:var(--faint); line-height:1.7; margin:2px 0 14px; }
 
-  /* 圖例：新機制要先讓玩家知道那個顏色代表什麼，不然紫色方塊只是個奇怪的東西 */
-  .legend { display:flex; flex-direction:column; gap:9px; text-align:left;
-    background:var(--surface); border:1px solid var(--line); border-radius:var(--r);
-    padding:14px 16px; margin-bottom:16px; }
-  .lg { display:flex; align-items:center; gap:11px; font-size:13px; color:var(--dim); }
-  /* 洞的顏色幾乎是黑的，直接放在深色卡片上會看不見 —— 給每個色塊一圈極淡的內描邊 */
-  .lg s { width:18px; height:18px; border-radius:5px; flex:none; text-decoration:none;
-    box-shadow:inset 0 0 0 1px rgba(242,236,224,.14); }
+  /* 圖例 */
+  .legend { display:grid; gap:11px; text-align:left; background:var(--surface); border:1px solid var(--line); border-radius:var(--r); padding:16px; margin-bottom:14px; }
+  .lg { display:flex; align-items:center; gap:13px; font-size:14px; line-height:1.45; color:var(--dim); }
+  .lg canvas { width:34px; height:34px; border-radius:9px; flex:none; }
+  .lg b { color:var(--text); font-weight:700; }
+  body.wide .legend { grid-template-columns:1fr 1fr; gap:14px 26px; }
+
+  /* ── 橫的 ── */
+  body.wide #hudbar { right:auto; width:var(--ox); flex-direction:column; align-items:flex-start; gap:2px; padding-left:calc(var(--sal) + 14px); padding-right:8px; padding-top:calc(var(--sat) + 10px); }
+  body.wide #h-name { flex:none; max-width:100%; white-space:normal; padding:0 0 4px 12px; font-size:15px; }
+  body.wide #h-num,body.wide #h-star { padding-left:12px; }
+  body.wide #h-num { font-size:30px; line-height:1.1; margin-top:4px; }
+  body.wide #side { left:calc(var(--ox) + var(--bs)); right:var(--sar); top:0; bottom:0; padding:0 18px; }
+  body.wide .duo { display:grid; grid-template-columns:1fr 1fr; gap:0 10px; }
+  /* 大螢幕：字跟著大一點，不然坐在電腦前看不清楚 */
+  @media (min-width:1100px) and (min-height:640px) {
+    body.wide #h-num { font-size:46px; }
+    body.wide #h-name { font-size:19px; }
+    body.wide #h-star { font-size:24px; }
+    #card .c-ch { font-size:14px; }
+    #card .c-t { font-size:34px; }
+    #card .c-tip { font-size:17px; }
+    #card .c-go { font-size:19px; }
+    #lvl { width:132px; height:132px; }
+    #lvl:before { inset:46px; }
+    #bub { width:32px; height:32px; margin:-16px; }
+    #h-time { font-size:17px; }
+    body.wide #overlay.half #panel { max-width:400px; }
+    h1 { font-size:46px; }
+  }
 </style>
 </head>
 <body>
 <canvas id="cv"></canvas>
 <div id="sa-t"></div><div id="sa-b"></div>
-<div id="hudbar" class="hidden"><button id="pause" aria-label="暫停"><i></i><i></i></button></div>
+<div id="hudbar" class="hidden"><button id="pause" aria-label="暫停"><i></i><i></i></button><span id="h-num"></span><span id="h-name"></span><span id="h-star"></span></div>
+<div id="side" class="hidden"><div id="card"></div><div id="lvl"><i id="bub"></i></div><div id="h-time"></div></div>
+<div id="joy"><i id="knob"></i></div>
 <div id="overlay"><div id="panel"></div></div>
 
 <script>
 'use strict';
 
 /* ══════════════ 關卡資料 ══════════════
-   符號：# 牆  . 空地  O 陷阱洞  @ 起點  X 終點洞  ~ 冰(滑)  : 沙(黏)
-   由 gen_levels.js 生成，每關都通過 verifyLevel() 的物理可解性驗證。 */
+   符號：# 牆  . 空地  O 陷阱洞  @ 起點  X 終點洞  ~ 冰(滑)  : 沙(黏)  < > ^ v 逆流  S 開關  = 門
+         1 2 3 傳送圈（同數字互通）  R L U D 跳板（往右左上下飛）  i 燈  & 第二顆球
+   前 30 關由 gen_levels.js 生成，後 20 關由 makeBoard（傳送、飛越、關燈）和另一支雙球產生器挑出來，
+   每一關都有「會自己走的球」實際滾過一遍（雙球關是用模擬走過）。 */
 const LEVELS = [
   [
     '###################',
@@ -770,69 +841,505 @@ const LEVELS = [
     '####.S....O.=....X#',
     '###################',
   ],
+  [
+    '###################',
+    '#@.......##########',
+    '#........##########',
+    '#######..##########',
+    '#1....#..##########',
+    '#.....#1.##########',
+    '####..#############',
+    '#.....#############',
+    '#.....#############',
+    '#..################',
+    '#.....#############',
+    '#.....#############',
+    '####..#############',
+    '#.....#..#######..#',
+    '#.....#..#######..#',
+    '#..####..#######..#',
+    '#.................#',
+    '#...O...O..O.O...X#',
+    '###################',
+  ],
+  [
+    '###################',
+    '#@.#######1......O#',
+    '#..#######....O...#',
+    '#..#############..#',
+    '#..##########O....#',
+    '#..##########....O#',
+    '#..##########..####',
+    '#....1#######.....#',
+    '#O....#######.....#',
+    '################..#',
+    '#############....O#',
+    '#############.....#',
+    '################..#',
+    '################..#',
+    '################..#',
+    '################..#',
+    '#############.....#',
+    '#############....X#',
+    '###################',
+  ],
+  [
+    '###################',
+    '#@.#1...O##########',
+    '#..#.....##########',
+    '#..####..##########',
+    '#....O#..##########',
+    '#.....#..##########',
+    '####..#..##########',
+    '####..#..#O...O#..#',
+    '####..#2.#.....#..#',
+    '####..####..#..#..#',
+    '####..#2.#..#....O#',
+    '####.1#..#..#O....#',
+    '#######..#..####..#',
+    '#######.....####..#',
+    '#######O....####.O#',
+    '################..#',
+    '################..#',
+    '################.X#',
+    '###################',
+  ],
+  [
+    '###################',
+    '#@.#2...O.O.....~~#',
+    '#..#............~~#',
+    '#..#############~~#',
+    '#~~~~~~..#1.#O~~~~#',
+    '#~~~~~~.1#..#~~~~~#',
+    '##########..#~~#..#',
+    '#........#.O#..#..#',
+    '#.......2#..#O.#..#',
+    '#..#######..#..####',
+    '#...........#....O#',
+    '#O.....O....#.....#',
+    '#..#############..#',
+    '#..#############..#',
+    '#..#############..#',
+    '################..#',
+    '################..#',
+    '################.X#',
+    '###################',
+  ],
+  [
+    '###################',
+    '#@.#1....#O...O...#',
+    '#..#.....#........#',
+    '#..####..#..####..#',
+    '#.....#..#O.#2....#',
+    '#.....#..#..#....O#',
+    '####..#..#..#######',
+    '#1.#..#.....####3.#',
+    '#..#..#O...O####..#',
+    '#..#..##########..#',
+    '#.....#O...O..O#..#',
+    '#O...O#........#..#',
+    '#######..####..#..#',
+    '####.3#..####.....#',
+    '####..#O.####.....#',
+    '####..#..#######..#',
+    '#2..O....#........#',
+    '#........#.......X#',
+    '###################',
+  ],
+  [
+    '###################',
+    '#@............RO..#',
+    '#.............RO..#',
+    '################..#',
+    '################..#',
+    '################..#',
+    '################..#',
+    '################..#',
+    '################O.#',
+    '################..#',
+    '################..#',
+    '################..#',
+    '################..#',
+    '################..#',
+    '################..#',
+    '################..#',
+    '################..#',
+    '################.X#',
+    '###################',
+  ],
+  [
+    '###################',
+    '#@.####.......RO..#',
+    '#..####.......RO..#',
+    '#..#######..####..#',
+    '#.......O...####..#',
+    '#...........####O.#',
+    '################..#',
+    '################..#',
+    '################..#',
+    '################..#',
+    '################..#',
+    '################DD#',
+    '################OO#',
+    '################..#',
+    '################..#',
+    '################..#',
+    '################..#',
+    '################.X#',
+    '###################',
+  ],
+  [
+    '###################',
+    '#@...RO..##########',
+    '#....RO..##########',
+    '#######..##########',
+    '#######O.##########',
+    '#######..##########',
+    '#######..##########',
+    '#O...O...##########',
+    '#........##########',
+    '#..################',
+    '#..################',
+    '#..################',
+    '#..################',
+    '#O.################',
+    '#..################',
+    '#..################',
+    '#...O......RO.....#',
+    '#..........RO....X#',
+    '###################',
+  ],
+  [
+    '###################',
+    '#@...............O#',
+    '#......O..O.......#',
+    '################..#',
+    '################~~#',
+    '################~~#',
+    '################~~#',
+    '#..#############~~#',
+    '#..#############~O#',
+    '#..#############~~#',
+    '#.....~~~~~~~~~~~~#',
+    '#...O.~~~~~O~~~~~O#',
+    '#..################',
+    '#..#############..#',
+    '#DD#############..#',
+    '#OO#############..#',
+    '#..........RO.....#',
+    '#....O.....RO....X#',
+    '###################',
+  ],
+  [
+    '###################',
+    '#@.##########O...O#',
+    '#..##########.....#',
+    '#..##########..#..#',
+    '#.O##########..#..#',
+    '#..##########O.#..#',
+    '#..##########..#..#',
+    '#.O##########..#..#',
+    '#..##########.O#..#',
+    '#..##########..#..#',
+    '#O.##########..#..#',
+    '#..##########..#DD#',
+    '#..##########OO#OO#',
+    '#O.##########UU#..#',
+    '#..##########..#..#',
+    '#..##########..#..#',
+    '#....RO........#..#',
+    '#....RO....O...#.X#',
+    '###################',
+  ],
+  [
+    '###################',
+    '#@.################',
+    '#..################',
+    '#..################',
+    '#O.################',
+    '#..################',
+    '#..################',
+    '#....O..O......####',
+    '#..............####',
+    '#############..####',
+    '#############..#..#',
+    '#############..#..#',
+    '#############..#..#',
+    '#############.....#',
+    '#############.....#',
+    '################..#',
+    '################..#',
+    '################.X#',
+    '###################',
+  ],
+  [
+    '###################',
+    '#@...O#...O...O####',
+    '#.....#.......i####',
+    '####..#..####..####',
+    '####.....####..####',
+    '####....O####..####',
+    '#############..####',
+    '#############..####',
+    '#############..####',
+    '#############..####',
+    '#############O.####',
+    '#############..####',
+    '#############..####',
+    '#############.....#',
+    '#############O....#',
+    '################..#',
+    '#############.....#',
+    '#############....X#',
+    '###################',
+  ],
+  [
+    '###################',
+    '#@.################',
+    '#..################',
+    '#..################',
+    '#..################',
+    '#..################',
+    '#..################',
+    '#::##########:::::#',
+    '#:O##########:::::#',
+    '#::##########..#::#',
+    '#:::..#######..#..#',
+    '#:::..#######Oi#O.#',
+    '####..#######..#..#',
+    '####.i#######..#O.#',
+    '####..#######O.#..#',
+    '####..#######..#..#',
+    '####......O....#..#',
+    '####...O.......#.X#',
+    '###################',
+  ],
+  [
+    '###################',
+    '#@..~~#############',
+    '#...~~#############',
+    '####~~#############',
+    '#~~~~~#############',
+    '#~~~~O#############',
+    '#~~################',
+    '#~~~~~##########..#',
+    '#O~~~~##########..#',
+    '####~~##########..#',
+    '####~O#......i...O#',
+    '####~~#...O.......#',
+    '####~~#..#######..#',
+    '####i.#.O#........#',
+    '####..#..#...O...O#',
+    '####..#..#..#######',
+    '#........#........#',
+    '#........#....O..X#',
+    '###################',
+  ],
+  [
+    '###################',
+    '#@....#############',
+    '#.....#############',
+    '####..#############',
+    '#..#O.#############',
+    '#..#..#############',
+    '#..#..#############',
+    '#..#..#######Oi..O#',
+    '#..#O.#######.....#',
+    '#..#..#######..#..#',
+    '#.....#######..#O.#',
+    '#.i..O#######..#..#',
+    '#..##########..#..#',
+    '#O.#Oi.........#O.#',
+    '#..#....O.....O#..#',
+    '#..#..##########..#',
+    '#.....##########..#',
+    '#....O##########.X#',
+    '###################',
+  ],
+  [
+    '###################',
+    '###################',
+    '###################',
+    '###################',
+    '###################',
+    '###################',
+    '###################',
+    '################@.#',
+    '################..#',
+    '################..#',
+    '##########.....#..#',
+    '##########.....#..#',
+    '##########..#..#..#',
+    '#######.&#..#X.#..#',
+    '#######..#..#..#..#',
+    '#######..#..#..#..#',
+    '#######.....#.....#',
+    '#######.....#.X...#',
+    '###################',
+  ],
+  [
+    '###################',
+    '###################',
+    '###################',
+    '###################',
+    '#############..####',
+    '#############..####',
+    '#############..####',
+    '#..#.O...#.....####',
+    '#..#O..&.#X....####',
+    '#..####..####..####',
+    '#.@####........####',
+    '#..####........####',
+    '#..####..#..#..####',
+    '#..####..#..#..####',
+    '#..####..#..#..####',
+    '#..####..#..#######',
+    '#........#...O.####',
+    '#........#X...O####',
+    '###################',
+  ],
+  [
+    '###################',
+    '#############.O####',
+    '#############O.####',
+    '#############..####',
+    '####O...X#X.......#',
+    '####.O...#........#',
+    '#######..#..####..#',
+    '#######..#.O####..#',
+    '#######..#O.####..#',
+    '#######..#######..#',
+    '#######..#######..#',
+    '#######..#######..#',
+    '#######..#######..#',
+    '#.&####...........#',
+    '#..####...........#',
+    '#..##########..#..#',
+    '#...............@.#',
+    '#.................#',
+    '###################',
+  ],
+  [
+    '###################',
+    '###################',
+    '###################',
+    '###################',
+    '#O.####...X.#######',
+    '#.O####.....#######',
+    '#..####..##########',
+    '#...O.#..##########',
+    '#....O#..##########',
+    '#..####..##########',
+    '#.....#....O.O.####',
+    '#.....#...O...O####',
+    '#..#..#..####..####',
+    '#..#..#..#........#',
+    '#&.#..#..#...X....#',
+    '#..#..#..#..#######',
+    '#..#........#######',
+    '#@.#........#######',
+    '###################',
+  ],
+  [
+    '###################',
+    '#.O#..........O####',
+    '#O.#......@..O.####',
+    '#..####..#..#..####',
+    '#.....#..#........#',
+    '#.X...#..#........#',
+    '####..#..#..####..#',
+    '#.....#..#..####..#',
+    '#.....#..#..####..#',
+    '#..####..#..####..#',
+    '#..#O....#..####..#',
+    '#..#.O...#..####..#',
+    '#..####..#..#######',
+    '#........#...O.####',
+    '#X.......#.&..O####',
+    '##########..#######',
+    '##########O.#######',
+    '##########.O#######',
+    '###################',
+  ],
 ];
+/* 個別關卡的特別規定：dark＝開始滾就關燈 */
+const LEVEL_OPT = { 40: { dark: true }, 41: { dark: true }, 42: { dark: true }, 43: { dark: true }, 44: { dark: true } };
 
 /* 每關在考什麼 —— 顯示在關卡開場，讓玩家知道這關的主題（teach 的一部分） */
 const LEVEL_NAMES = [
-  '第一次滾動',
-  '側洞：走另一邊',
-  'S 形交錯',
-  '轉角會甩你',
-  '冰：停不下來',
-  '冰面出口有洞',
-  '冰上有洞',
-  '冰上轉角',
-  '長冰道',
-  '沙：推不動',
-  '沙裡的陷阱',
-  '沙口急停',
-  '冰沙交替',
-  '沙上的 S 形',
-  '逆流：往前壓住',
-  '逆流裡的側洞',
-  '逆流接冰',
-  '逆流轉角',
-  '逆流長廊',
-  '門與開關',
-  '繞路去開門',
-  '開門路上有冰',
-  '開門路上有沙',
-  '逆流去開門',
-  '冰上窄帶',
-  '逆流＋冰',
-  '四種地形',
-  '開關高壓',
-  '全機制',
-  '最終試煉',
+  '第一次滾動', '側洞：走另一邊', 'S 形交錯', '轉角會甩你',
+  '冰：停不下來', '冰面出口有洞', '冰上有洞', '冰上轉角', '長冰道',
+  '沙：推不動', '沙裡的陷阱', '沙口急停', '冰沙交替', '沙上的 S 形',
+  '逆流：往前壓住', '逆流裡的側洞', '逆流接冰', '逆流轉角', '逆流長廊',
+  '門與開關', '繞路去開門', '開門路上有冰', '開門路上有沙', '逆流去開門',
+  '冰上窄帶', '逆流＋冰', '四種地形', '開關高壓', '全機制', '最終試煉',
+  '圈圈', '出來小心', '兩對圈圈', '傳送到冰上', '假的出口',
+  '助跑', '跳兩次', '跳完就轉彎', '冰上起跳', '連三跳',
+  '記住這條路', '一盞燈', '燈下的沙', '黑冰', '伸手不見五指',
+  '兩顆球', '拿牆擋住一顆', '你等我一下', '各走各的', '最後一盤',
 ];
 
 /* 章節：每章專心教一個機制。from = 該章第一關的 0-based 索引。
-   needs = 該章每一關都必須真的含有的符號（smoke test 會檢查，不是註解）。 */
+   needs = 該章每一關都必須真的含有的符號（smoke test 會檢查，不是註解）。
+   tip = 這一章第一次見面時，用一句話講清楚新東西。
+   ⚠ HERMIT 島的煙霧測試會拿 name 和 from 來對帳，改了那邊也要改。 */
 const CHAPTERS = [
-  { name: '慣性', sub: '球不會自己停', from: 0, needs: '' },
-  { name: '冰', sub: '摩擦沒了', from: 4, needs: '~' },
-  { name: '沙', sub: '節奏被打斷', from: 9, needs: ':' },
-  { name: '逆流', sub: '有東西在推你', from: 14, needs: '<>^v' },
-  { name: '開關', sub: '先開門再走', from: 19, needs: 'S' },
-  { name: '精通', sub: '全部一起來', from: 24, needs: '' },
+  { name: '慣性', sub: '球不會自己停', from: 0, needs: '', tip: '要停下來，得往反方向傾。' },
+  { name: '冰', sub: '摩擦沒了', from: 4, needs: '~', tip: '藍色是冰：放手也停不下來。' },
+  { name: '沙', sub: '節奏被打斷', from: 9, needs: ':', tip: '土黃色是沙：很黏，衝進去馬上沒力。' },
+  { name: '逆流', sub: '有東西在推你', from: 14, needs: '<>^v', tip: '箭頭會把球往回推，要一直往前壓著。' },
+  { name: '開關', sub: '先開門再走', from: 19, needs: 'S', tip: '先去踩圈圈，同顏色的門才會開。' },
+  { name: '精通', sub: '全部一起來', from: 24, needs: '', tip: '前面學的全部一起來。' },
+  { name: '傳送', sub: '從這個圈進，那個圈出', from: 30, needs: '1', tip: '同顏色的圈圈相通，進去多快、出來就多快。' },
+  { name: '飛越', sub: '夠快才飛得過去', from: 35, needs: 'RLUD', tip: '踩到橘色跳板時夠快就會飛過去，太慢會掉下去。' },
+  { name: '關燈', sub: '先記住路，再出發', from: 40, needs: '', tip: '一開始滾就會關燈。想看多久都可以，記住了再出發。' },
+  { name: '雙球', sub: '一個傾斜，兩顆球', from: 45, needs: '&', tip: '兩顆球一起滾，都進洞才算過。拿牆壁擋住其中一顆。' },
 ];
+
+/* 配色：平面設計，不做漸層、不做偽 3D。每章一種心情，
+   底色＝盤面周圍＝選單的底色；牆一律比底色亮、路面最亮，路才看得清楚。
+   生死只有兩種顏色：洞（最深的黑）和終點（唯一的金）。 */
+const C = {
+  bg: '#15120d', goal: '#f2b632', ball: '#f0ac2b', ballHi: '#fff0c4', gate: '#e0559b', ok: '#57c46a', warn: '#e0745c',
+};
+const THEMES = [
+  { bg: '#15120d', bulk: '#2a2115', wall: '#6f5638', floor: '#f2e8d2', deco: 'dot' },
+  { bg: '#0b1822', bulk: '#13293a', wall: '#3d7597', floor: '#eef5f7', deco: 'snow' },
+  { bg: '#1e110a', bulk: '#3a2111', wall: '#a95c30', floor: '#f8ead0', deco: 'wave' },
+  { bg: '#0a1b16', bulk: '#12312a', wall: '#328069', floor: '#edf5e9', deco: 'chev' },
+  { bg: '#160f24', bulk: '#2a1f45', wall: '#6d54a8', floor: '#f2edf9', deco: 'key' },
+  { bg: '#121212', bulk: '#242424', wall: '#5e5a56', floor: '#f1eee8', deco: 'tri' },
+  { bg: '#0a1030', bulk: '#172056', wall: '#4257cc', floor: '#eef1fb', deco: 'ring' },
+  { bg: '#210b10', bulk: '#431722', wall: '#bd4a52', floor: '#fbece4', deco: 'arrow' },
+  { bg: '#06070c', bulk: '#10131e', wall: '#343d55', floor: '#d9d4c6', deco: 'moon' },
+  { bg: '#08201f', bulk: '#0f3a38', wall: '#23918a', floor: '#eff7f1', deco: 'twin' },
+];
+const TERRAIN = { ice: '#a9dcf3', iceHi: '#ffffff', sand: '#dcb377', sandDot: '#bb8d50', flow: '#bfe2bd', flowArw: '#4f9a66', pad: '#f59a36', padHi: '#fff3df', hole: '#14110d', rim: 'rgba(20,14,6,.16)', track: 'rgba(60,44,20,.13)', lamp: '#ffd45e' };
+const PORT_COL = { 1: '#f0783c', 2: '#2aa9d8', 3: '#d64fa8', 4: '#6fbf3a' };
 /* ══════════════ 常數 ══════════════ */
 const N = 19;                 // 盤面格數（6x6 粗格迷宮，通道統一 2 格寬）
 const BALL_R = 0.45;          // 球半徑（格）。球直徑 0.9 / 通道 2 格 = 45%，接近實體木盤比例
 const HOLE_R = 0.50;          // 洞口半徑（格）
 const SWITCH_R = 0.42;        // 踩到開關的判定半徑（格）。比洞小一點 —— 開關要「主動去踩」不是路過就中
+const PORTAL_R = 0.46;        // 傳送圈
+const LAMP_R = 0.95;          // 點燈：靠近就亮
 const MAX_SPEED = 26;         // 格/秒。每個定步位移 = 26/120 = 0.217 格 < 球半徑 0.45 → 從根本不可能穿牆
-const GRAVITY = 11;           // 滿傾斜加速度（格/秒²）。終端速度 = GRAVITY/FRICTION ≈ 26 ≈ MAX_SPEED，上限只當安全網
+const GRAVITY = 11;           // 滿傾斜加速度（格/秒²）。終端速度 = GRAVITY/FRICTION ≈ 15，上限只當安全網
 const FIXED_DT = 1 / 120;     // 物理定步長
 const MAX_SUBSTEPS = 16;      // 單幀最多物理步數。dt 上限 0.1s = 12 步，故正常掉幀不會被截斷（物理與幀率無關）
 const MAX_TILT_DEG = 30;      // 超過此角度視為滿傾斜
 const RESTITUTION = 0.22;     // 撞牆反彈。木頭吃掉大部分動能，不要彈跳感
 const TILT_SMOOTH = 14;       // 傾斜平滑速度
 const FALL_TIME = 0.55;       // 掉洞動畫秒數
-const CLEAR_TIME = 0.7;       // 過關動畫秒數
+const CLEAR_TIME = 0.9;       // 過關動畫秒數
+const JUMP_MIN = 5;           // 跳板：往前的速度到這裡才飛得起來（格/秒）
+const AIR_TIME = 0.5;         // 飛多久。飛多遠＝速度 × 這個，所以越快飛越遠
+const AIR_CTRL = 0.25;        // 在空中還剩多少操控
 
-const WALL = '#', OPEN = '.', HOLE = 'O', START = '@', GOAL = 'X', ICE = '~', SAND = ':';
-const GATE = '=', SWITCH = 'S';
+const WALL = '#', OPEN = '.', HOLE = 'O', START = '@', START2 = '&', GOAL = 'X', ICE = '~', SAND = ':';
+const GATE = '=', SWITCH = 'S', LAMP = 'i';
+const PAD = { R: [1, 0], L: [-1, 0], U: [0, -1], D: [0, 1] };   // 跳板：字母＝往哪邊飛
+const isPortal = ch => ch >= '1' && ch <= '9';                    // 傳送圈：同一個數字的兩格互通
 
 /* 逆流：一塊會持續往固定方向推球的地板。
    ⚠⚠ 不變量：FLOW_ACCEL 必須明顯小於 GRAVITY，否則玩家滿傾斜也頂不回去 ——
@@ -842,53 +1349,17 @@ const GATE = '=', SWITCH = 'S';
 const FLOW_ACCEL = 5.0;
 const FLOW = { '>': [1, 0], '<': [-1, 0], '^': [0, -1], 'v': [0, 1] };
 
-/* 配色。⚠ 這個遊戲是**平面設計**，不是擬真。任何漸層、偽 3D、紋理、投影都不要加回去 ——
-     v7 加牆頂高光（像廉價磚牆）、v8 加 forced perspective 側壁（更廉價），兩次都是同一個毛病：
-     用擬真效果冒充質感。訊息靠顏色和形狀傳達就夠了。
-
-   色彩有一條規則，加新元素時照著走，不要憑感覺挑色：
-     · 地形（冰／沙／流）＝ 盤面色的淺色調變體 —— 它們改的是「腳下」，不該比球更搶眼
-     · 機關（門／開關）＝ 高彩度中明度 —— 它們是可互動物件，要一眼從地形裡跳出來
-     · 生死（洞／終點）＝ 最深的黑 與 唯一的金 —— 只有這兩個顏色決定成敗
-   洞刻意用接近背景的深色，視覺上才真的像「穿透盤面的孔」。 */
-const C = {
-  bg:      '#15120d',
-  board:   '#ded7c7',
-  wall:    '#4a4438',
-  hole:    '#14120e',
-  goal:    '#e8b93a',
-  ball:    '#e8a72c',
-  ballHi:  '#ffe6a3',
-  ice:     '#a8d3e8',
-  sand:    '#cba874',
-  bulk:    '#241f18',   // 完全被包住的實心區（球碰不到），比 wall 暗一階
-  flow:    '#b3c9a6',   // 地形：沙綠，與冰的藍、沙的黃分得開
-  flowArw: '#5e7a52',   // 流向箭頭
-  gate:    '#8a5fa0',   // 機關：紫。暖木盤上沒有別的東西是紫的
-  gateOpen:'#b79ac4',
-  frame:   '#3b3327',
-};
-// 每種地形的速度衰減係數（越大越黏）。逆流本身不改摩擦，只加一個定向力。
-// ⚠ 一般地面 0.75 是刻意的低摩擦：球會持續滾動，必須反向傾斜剎車。
+// 每種地形的速度衰減係數（越大越黏），沒寫的都是一般地面 0.75。
+// ⚠ 0.75 是刻意的低摩擦：球會持續滾動，必須反向傾斜剎車。
 //   舊值 1.1 讓球很快自己停下，玩家可以「推一下、停、再推一下」安全通關 —— 那是難度歸零的真兇。
 // 一般地面 0.75 / 冰 0.04 ≈ 19 倍差距。一般地面若也調得太滑，冰就失去對照、看不出來。
 const FRICTION = { '.': 0.75, '@': 0.75, 'X': 0.75, 'O': 0.75, '~': 0.04, ':': 6.0, '#': 0.75,
   '=': 0.75, 'S': 0.75, '>': 0.75, '<': 0.75, '^': 0.75, 'v': 0.75 };
 
-/* ⚠⚠ 滑 = 失速。這是 v8 的核心修正，前面五版全部搞錯方向。
- *
- * 錯誤史：v2 只調摩擦 → v3~v6 等比例削弱操控權威 → v7 削弱轉向能力。
- * 每一版測試都全綠，每一版實測都是「一點都不滑」。Gary 一句話點破：「滑不就是要失速嗎？」
- *
- * 根本錯誤：我把 Mario 的冰面模型硬套過來。**Mario 用腳推地面，冰上會打滑，所以推力該打折；
- * 但這裡的球是被重力推的，地面材質不影響重力分量。** v7 把冰上 DRIVE 砍到 0.45，
- * 等於讓球在冰上「推不動、加速慢」—— 那是沙的感覺，正好是冰的反面。
- *
- * 對「重力驅動的球」，冰的唯一正確效果就是**摩擦趨近於零**：
- *   → 球一路加速、放手也不減速、速度越堆越高 → 剎車距離暴增 → 失控
- * 難度是速度自己長出來的，不需要人為削弱操控。
- *   DRIVE = 沿速度方向的加速度倍率、TURN = 垂直方向（轉彎）的倍率，冰上都保持接近 1。
- */
+/* ⚠⚠ 滑 = 失速。球是被重力推的，地面材質不影響重力分量，所以冰的唯一正確效果就是摩擦趨近於零：
+     球一路加速、放手也不減速、速度越堆越高 → 剎車距離暴增 → 失控。難度是速度自己長出來的。
+   （v7 曾經把冰上推力砍掉，球變成「推不動」——那是沙的感覺，正好相反。）
+   DRIVE = 沿速度方向的加速度倍率、TURN = 垂直方向（轉彎）的倍率，冰上都保持接近 1。 */
 const DRIVE = { '.': 1.0, '@': 1.0, 'X': 1.0, 'O': 1.0, '~': 1.00, ':': 0.80, '#': 1.0,
   '=': 1.0, 'S': 1.0, '>': 1.0, '<': 1.0, '^': 1.0, 'v': 1.0 };
 const TURN  = { '.': 1.0, '@': 1.0, 'X': 1.0, 'O': 1.0, '~': 0.85, ':': 0.85, '#': 1.0,
@@ -896,123 +1367,65 @@ const TURN  = { '.': 1.0, '@': 1.0, 'X': 1.0, 'O': 1.0, '~': 0.85, ':': 0.85, '#
 
 /* ══════════════ 狀態 ══════════════ */
 // ready = 盤面已就緒但球還沒放行。沒有這個狀態，球會在玩家還在讀「這關考什麼」時就自己滾走。
-let state = 'menu';           // menu | ready | playing | falling | cleared | finished | paused
+let state = 'menu';           // menu | ready | playing | falling | cleared | paused
+let mode = 'story';           // story | daily（每日一盤）| deep（無底洞）| demo（看示範）| show（選單後面自己滾的）
 let level = 0;                // 0-based
 let grid = null;              // 當前關卡（字串陣列）
-let ball = { x: 1.5, y: 1.5, vx: 0, vy: 0 };
+const newBall = () => ({ x: 1.5, y: 1.5, vx: 0, vy: 0, home: { c: 1, r: 1 }, done: false, air: 0, tele: -1, near: 0, pop: 1,
+  rot: [1, 0, 0, 0, 1, 0, 0, 0, 1], run: [] });
+let ball = newBall();         // 第一顆球
+let balls = [ball];           // 這一關所有的球（雙球關有兩顆）
 let startCell = { c: 1, r: 1 };
 let goalCell = { c: 13, r: 13 };
+let goals = [];               // 終點（雙球關兩個），taken＝已經有球進去了
 let switchCell = null;        // 本關的開關位置（沒有開關就是 null）
+let ports = [];               // 傳送圈 { c, r, k:數字, to:另一頭在陣列的第幾個 }
+let lamps = [];               // 燈 { c, r, lit, t }
+let dark = false;             // 這一關開始後會關燈
+let darkT = 0;                // 現在多暗 0..1
 let elapsed = 0;              // 本關計時
 let fails = 0;                // 本關失誤
 let anim = 0;                 // 動畫計時
 let fallAt = null;            // 掉入的洞座標（動畫用）
+let fallBall = null;          // 正在掉的是哪一顆
 let accumulator = 0;
-let spin = 0;                 // 球的滾動相位（弧度），讓球看得出在滾而不是在滑
-let spinX = 1, spinY = 0;     // 滾動方向
 let lastWallSfx = 0;          // 撞牆音效節流（球沿牆滑會連續觸發）
 let terrainNow = '.';         // 球目前踩的地形，用來偵測「踏上／離開」並給回饋
 let shake = 0;                // 掉洞時的畫面震動（juice：不改規則，只改體驗）
 let flash = 0;                // 過關閃光
-let nameShow = 0;             // 關卡主題提示的殘餘秒數
 let gateOpen = false;         // 本關的門是否已開
-let gateFlash = 0;            // 剛踩到開關的提示（門在畫面另一頭，不給回饋玩家不知道發生了什麼）
-let menuT = 0;                // 主畫面背景盤面的緩慢擺動相位
-let readyT = 0;               // ready 狀態的呼吸動畫相位
+let gateT = 0;                // 門滑開的動畫 0..1
 let tiltX = 0, tiltY = 0;             // 實際套用的傾斜 -1..1
 let targetTiltX = 0, targetTiltY = 0; // 輸入目標
 let controlMode = 'keys';     // tilt | keys | drag
 let sens = 1.0;               // 靈敏度
-let calBeta = null, calGamma = null;  // 陀螺儀校正基準
-let lastBeta = 0, lastGamma = 0;
+let cal = null;               // 陀螺儀校正基準 { p, r, a }
+let lastPose = null;          // 最近一筆姿勢
+let nearCool = 0;             // 「好險」不要一直跳
 const keys = Object.create(null);
 
-/* ══════════════ 音效（Web Audio 合成，不用音檔） ══════════════
-   iOS 需要使用者手勢後才能啟動 AudioContext → 在按下按鈕時才 initAudio()。 */
-let actx = null;
-let sfxOn = true;
-function initAudio() {
-  if (sfxOn) unmuteIOS();
-  if (actx) { if (actx.state === 'suspended' && actx.resume) actx.resume(); return; }
-  try {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (AC) actx = new AC();
-  } catch (e) { actx = null; }
-}
-/* iPhone 的網頁聲音預設跟著側邊靜音開關走（開著靜音就完全沒聲音）。把聲音模式設成「播放」才會照樣出聲：
-   iOS 17 起用 navigator.audioSession；沒有這個功能的舊版 iOS，改成循環播一段無聲音檔來切換（要在點擊裡才播得動）。
-   代價：手機上正在放的音樂會被暫停，所以音效關掉時不切換。 */
-let unmuteTag = null;
-function unmuteIOS() {
-  try { if (navigator.audioSession) { navigator.audioSession.type = 'playback'; return; } } catch (e) {}
-  if (!unmuteTag) {
-    const ios = /iP(hone|od|ad)/.test(navigator.platform || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    if (!ios || typeof Audio === 'undefined') return;
-    const n = 4000, v = new DataView(new ArrayBuffer(44 + n)), w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-    v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true);
-    for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
-    unmuteTag = new Audio(URL.createObjectURL(new Blob([v], { type: 'audio/wav' })));
-    unmuteTag.loop = true;
-    unmuteTag.setAttribute('x-webkit-airplay', 'deny');
-  }
-  if (unmuteTag.paused) unmuteTag.play().catch(() => {});
-}
-function tone(freq, dur, type, vol, sweepTo) {
-  if (!sfxOn || !actx || actx.state === 'suspended') return;
-  try {
-    const t = actx.currentTime;
-    const osc = actx.createOscillator();
-    const g = actx.createGain();
-    osc.type = type || 'sine';
-    osc.frequency.setValueAtTime(freq, t);
-    if (sweepTo) osc.frequency.exponentialRampToValueAtTime(Math.max(30, sweepTo), t + dur);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + 0.006);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    osc.connect(g); g.connect(actx.destination);
-    osc.start(t); osc.stop(t + dur + 0.03);
-  } catch (e) {}
-}
-function sfxWall(impact) {
-  const now = (actx && actx.currentTime) || 0;
-  if (now - lastWallSfx < 0.05) return;      // 節流：沿牆滑不要變成連續噪音
-  lastWallSfx = now;
-  const v = Math.min(0.22, 0.03 + impact * 0.022);
-  tone(90 + impact * 8, 0.07, 'triangle', v);   // 木頭悶響
-}
-function sfxFall() { tone(400, 0.42, 'sine', 0.16, 70); }
-// 踏上／離開地形時出聲。地形換了玩家要**立刻知道**，否則「轉不動」會被當成 bug 而非設計。
-function sfxTerrain(ch) {
-  if (ch === '~') tone(1180, 0.09, 'sine', 0.09, 1560);       // 冰：清脆上揚
-  else if (ch === ':') tone(150, 0.13, 'sawtooth', 0.07, 90); // 沙：低沉悶響
-  else if (ch === '>') tone(300, 0.16, 'sawtooth', 0.06, 240); // 逆流：低頻下滑，像被往回拉
-  else tone(520, 0.06, 'sine', 0.05);                          // 回到一般地面
-}
-// 踩到開關：門通常在畫面另一頭，沒有聲音＋畫面提示，玩家不會知道剛剛發生了什麼事
-function sfxSwitch() {
-  tone(700, 0.10, 'triangle', 0.13);
-  setTimeout(() => tone(1050, 0.16, 'triangle', 0.12), 90);
-}
-function sfxClear() {
-  tone(523, 0.13, 'triangle', 0.14);
-  setTimeout(() => tone(659, 0.13, 'triangle', 0.14), 110);
-  setTimeout(() => tone(784, 0.30, 'triangle', 0.15), 220);
-}
+/* 畫面和聲音要知道的事都從這裡出去：物理不直接碰畫面，測試也才好測 */
+const hooks = { wall() {}, fall() {}, goal() {}, port() {}, jump() {}, land() {}, lamp() {}, near() {}, sw() {} };
 
 /* ══════════════ 進度儲存 ══════════════ */
 function lsGet(k, d) {
   try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; }
 }
 function lsSet(k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} }
+function lsJson(k, d) { try { return JSON.parse(lsGet(k, '')) || d; } catch (e) { return d; } }
 
-let cleared = parseInt(lsGet('maze_cleared', '0'), 10) || 0;   // 已通關的最高關卡數
+let cleared = parseInt(lsGet('maze_cleared', '0'), 10) || 0;   // 從第 1 關起連續通過幾關
 let perfects = parseInt(lsGet('maze_perfect', '0'), 10) || 0;  // 無失誤通關的關卡數
-let times = (() => { try { return JSON.parse(lsGet('maze_times', '{}')) || {}; } catch (e) { return {}; } })();
+let times = lsJson('maze_times', {});
 // 三星：完成=1、失誤≤2=2、無失誤=3。不用碼表，所以評的是「穩」不是「快」。
-let stars = (() => { try { return JSON.parse(lsGet('maze_stars', '{}')) || {}; } catch (e) { return {}; } })();
+let stars = lsJson('maze_stars', {});
+let daily = lsJson('maze_daily', { d: '', s: 0, streak: 0, total: 0 });   // 每日一盤：最後一次過關的日子、星等、連續幾天、總共幾盤
+let deepBest = parseInt(lsGet('maze_deep', '0'), 10) || 0;                // 無底洞最深到過地下幾樓
+let skinId = lsGet('maze_skin', 'gold');
+let ctrlPref = lsGet('maze_ctrl', 'auto');                                // auto＝有感測器就用傾斜；drag＝用手指
 sens = parseFloat(lsGet('maze_sens', '1')) || 1;
-sfxOn = lsGet('maze_sfx', '1') !== '0';
+let sfxOn = lsGet('maze_sfx', '1') !== '0';
+let musicOn = lsGet('maze_music', '1') !== '0';
 
 function starFor(f) { return f === 0 ? 3 : (f <= 2 ? 2 : 1); }
 function totalStars() {
@@ -1025,6 +1438,10 @@ function saveProgress() {
   lsSet('maze_perfect', perfects);
   try { lsSet('maze_times', JSON.stringify(times)); } catch (e) {}
   try { lsSet('maze_stars', JSON.stringify(stars)); } catch (e) {}
+}
+// 每一章的第一關隨時可以玩；其他要過了前一關
+function unlocked(i) {
+  return i <= cleared || CHAPTERS.some(c => c.from === i) || stars[String(i - 1)] > 0 || stars[String(i)] > 0;
 }
 
 // 重新開始：只清進度，**不動偏好設定**（靈敏度、音效是使用者調過的，跟進度無關）
@@ -1041,11 +1458,10 @@ function resetProgress() {
 
 /* 關卡改版偵測。
    localStorage 是每台裝置各自獨立的，舊裝置上的進度是針對「舊的那批關卡」記的。
-   關卡結構整個換掉之後，那份進度不只沒意義，還會把玩家直接送到最難的一關，
-   跳過整條重新設計的難度曲線 —— 所以由程式主動作廢，不要求玩家自己去清。
-   ⚠ 動到 LEVELS 內容時，LEVELS_VERSION 要 +1。 */
+   關卡結構整個換掉之後，那份進度會把玩家直接送到最難的一關 —— 所以由程式主動作廢。
+   ⚠ 動到**既有**關卡的內容才 +1；在後面加新關卡不用（v12 加了 20 關，版本沒動）。 */
 const LEVELS_VERSION = 5;
-const APP_VERSION = 'v11';     // 與 sw.js 的 CACHE 版本同步，顯示在主畫面底部供回報用
+const APP_VERSION = 'v12';     // 與 sw.js 的 CACHE 版本同步，顯示在主畫面底部供回報用
 let progressWiped = false;
 function migrateProgress() {
   const savedVer = parseInt(lsGet('maze_lv_ver', '0'), 10) || 0;
@@ -1060,13 +1476,19 @@ migrateProgress();
 /* ══════════════ 關卡解析 ══════════════ */
 function parseLevel(rows) {
   const g = rows.slice();
-  let s = null, gl = null, sw = null;
+  let s = null, s2 = null, sw = null;
+  const gl = [], pt = [], lm = [];
   for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
-    if (g[r][c] === START) s = { c, r };
-    if (g[r][c] === GOAL) gl = { c, r };
-    if (g[r][c] === SWITCH) sw = { c, r };
+    const ch = g[r][c];
+    if (ch === START) s = { c, r };
+    else if (ch === START2) s2 = { c, r };
+    else if (ch === GOAL) gl.push({ c, r, taken: false });
+    else if (ch === SWITCH) sw = { c, r };
+    else if (ch === LAMP) lm.push({ c, r, lit: false, t: 0 });
+    else if (isPortal(ch)) pt.push({ c, r, k: ch, to: -1 });
   }
-  return { grid: g, start: s, goal: gl, sw: sw };
+  pt.forEach((p, i) => { p.to = pt.findIndex((q, j) => j !== i && q.k === p.k); });
+  return { grid: g, start: s, start2: s2, goal: gl[0] || null, goals: gl, sw, ports: pt, lamps: lm };
 }
 function cellCh(c, r) {
   if (r < 0 || r >= N || c < 0 || c >= N || !grid) return WALL;
@@ -1087,6 +1509,7 @@ function isWall(c, r) {
    opt.from/to   覆寫起點／終點，用來做開關關卡的兩階段驗證
    opt.toR       抵達判定半徑（終點洞用 HOLE_R，開關用 SWITCH_R）
    opt.fromR     起點是一個「圓」而不是一個點時的半徑（見下方多源播種）
+   opt.noJump／noPort  假裝沒有跳板／傳送圈（用來確認它們不是裝飾）
    ⚠ 逆流不進這裡：它只改加速度不改可通行性。真正守住「流不會強到頂不回去」的，
      是 smoke test 的 FLOW_ACCEL / GRAVITY 不等式，不是 flood fill。 */
 function verifyLevel(rows, step, opt) {
@@ -1096,11 +1519,13 @@ function verifyLevel(rows, step, opt) {
   const free = new Uint8Array(M * M).fill(1);
   const idx = (i, j) => j * M + i;
   let s = null, gl = null;
+  const pts = [];
 
   for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
     const ch = rows[r][c];
     if (ch === START) s = { c, r };
     if (ch === GOAL) gl = { c, r };
+    if (isPortal(ch)) pts.push({ c, r, k: ch });
     if (ch === WALL || (ch === GATE && !opt.gateOpen)) {
       const i0 = Math.max(0, Math.floor((c - BALL_R) / step)), i1 = Math.min(M - 1, Math.ceil((c + 1 + BALL_R) / step));
       const j0 = Math.max(0, Math.floor((r - BALL_R) / step)), j1 = Math.min(M - 1, Math.ceil((r + 1 + BALL_R) / step));
@@ -1125,39 +1550,50 @@ function verifyLevel(rows, step, opt) {
   if (!from || !to) return { ok: false, why: 'missing start or goal' };
 
   const toG = v => Math.min(M - 1, Math.max(0, Math.round(v / step - 0.5)));
-  const si = toG(from.c + 0.5), sj = toG(from.r + 0.5);
   const gx = to.c + 0.5, gy = to.r + 0.5;
 
   const seen = new Uint8Array(M * M);
   const st = [];
-  /* 起點是圓不是點時要多源播種。
-     開關的第二階段就是這個情況：踩到開關的瞬間，球心可以在開關中心 SWITCH_R 內的任何位置，
-     不是恰好落在那一個格點上。
-     ⚠ 只取單一格點會出事：格點是 round(v/step-0.5) 量化出來的，在 step=0.1 時
-       可能剛好落在離牆 0.45 的邊界上而被判成 blocked —— 於是明明走得通的關卡被判死。
-       （實測就是這樣：同一關 step=0.05 判可解、step=0.1 判「start blocked」。） */
-  if (opt.fromR) {
-    const fx = from.c + 0.5, fy = from.r + 0.5;
-    const i0 = Math.max(0, Math.floor((fx - opt.fromR) / step)), i1 = Math.min(M - 1, Math.ceil((fx + opt.fromR) / step));
-    const j0 = Math.max(0, Math.floor((fy - opt.fromR) / step)), j1 = Math.min(M - 1, Math.ceil((fy + opt.fromR) / step));
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+  const seed = (x, y) => {
+    const i = toG(x), j = toG(y), k = idx(i, j);
+    if (!free[k] || seen[k]) return;
+    seen[k] = 1; st.push([i, j]);
+  };
+  /* 起點用一小圈、不用一個點：踩到開關的瞬間，球心可以在開關中心 SWITCH_R 內的任何位置；
+     一般起點也一樣 —— 單一格點是 round 量化出來的，step=0.1 時可能剛好落在離牆 0.45 的邊界上，
+     明明走得通的關卡會被判成「start blocked」（v10 和 v12 各踩過一次）。 */
+  {
+    const fx = from.c + 0.5, fy = from.r + 0.5, fr = opt.fromR || 0.16;
+    for (let j = toG(fy - fr); j <= toG(fy + fr); j++) for (let i = toG(fx - fr); i <= toG(fx + fr); i++) {
       const dx = (i + 0.5) * step - fx, dy = (j + 0.5) * step - fy;
-      if (dx * dx + dy * dy >= opt.fromR * opt.fromR) continue;
-      if (!free[idx(i, j)] || seen[idx(i, j)]) continue;
+      if (dx * dx + dy * dy >= fr * fr || !free[idx(i, j)] || seen[idx(i, j)]) continue;
       seen[idx(i, j)] = 1; st.push([i, j]);
     }
     if (!st.length) return { ok: false, why: 'start blocked' };
-  } else {
-    if (!free[idx(si, sj)]) return { ok: false, why: 'start blocked' };
-    seen[idx(si, sj)] = 1;
-    st.push([si, sj]);
   }
   let reached = false, reach = 0;
   while (st.length) {
     const p = st.pop(), i = p[0], j = p[1];
     reach++;
-    const dx = (i + 0.5) * step - gx, dy = (j + 0.5) * step - gy;
+    const x = (i + 0.5) * step, y = (j + 0.5) * step;
+    const dx = x - gx, dy = y - gy;
     if (dx * dx + dy * dy < toR * toR) reached = true;
+    // 傳送圈：踩進去就從另一頭出來
+    if (!opt.noPort) for (const a of pts) {
+      if ((x - a.c - 0.5) ** 2 + (y - a.r - 0.5) ** 2 >= PORTAL_R * PORTAL_R) continue;
+      for (const b of pts) if (b !== a && b.k === a.k) seed(b.c + 0.5, b.r + 0.5);
+    }
+    // 跳板：剛好夠快時飛 2.5 格左右，再快就更遠
+    const pad = opt.noJump ? null : PAD[rows[Math.floor(y)][Math.floor(x)]];
+    if (pad) for (let L = 2.5; L <= 3.3; L += 0.2) {
+      const tx = x + pad[0] * L, ty = y + pad[1] * L;
+      let clear = true;
+      for (let t = 0.4; t <= L; t += 0.4) {
+        const row = rows[Math.floor(y + pad[1] * t)];
+        if (!row || row[Math.floor(x + pad[0] * t)] === WALL) clear = false;
+      }
+      if (clear) seed(tx, ty);
+    }
     const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     for (let k = 0; k < 4; k++) {
       const ni = i + nb[k][0], nj = j + nb[k][1];
@@ -1174,10 +1610,16 @@ function verifyLevel(rows, step, opt) {
    有開關的關卡是兩階段問題，不是一次 flood fill 能回答的：
      ① 門關著時，球必須到得了開關
      ② 門開了之後，球必須從開關到得了終點
-     ③ 門關著時終點必須到不了 —— 否則這道門是裝飾，玩家根本不用去踩開關 */
+     ③ 門關著時終點必須到不了 —— 否則這道門是裝飾，玩家根本不用去踩開關
+   雙球關只驗「每顆球各自到得了某個終點」；兩顆同時動能不能解，由產關卡時的模擬負責。 */
 function levelSolvable(rows, step) {
-  let sw = null;
-  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) if (rows[r][c] === SWITCH) sw = { c, r };
+  const P = parseLevel(rows), sw = P.sw;
+  if (P.start2) {
+    for (const from of [P.start, P.start2]) {
+      if (!P.goals.some(to => verifyLevel(rows, step, { from, to }).ok)) return { ok: false, why: '有一顆球到不了任何終點', gated: false };
+    }
+    return { ok: P.goals.length === 2, why: '雙球關要剛好兩個終點', gated: false };
+  }
   if (!sw) {
     const v = verifyLevel(rows, step);
     return { ok: v.ok, why: v.why, gated: false };
@@ -1193,29 +1635,13 @@ function levelSolvable(rows, step) {
 }
 
 /* ══════════════ 遊戲流程 ══════════════ */
-function resetBall() {
-  ball.x = startCell.c + 0.5;
-  ball.y = startCell.r + 0.5;
-  ball.vx = 0; ball.vy = 0;
+function resetBall(b) {
+  b = b || ball;
+  b.x = b.home.c + 0.5;
+  b.y = b.home.r + 0.5;
+  b.vx = 0; b.vy = 0; b.air = 0; b.tele = -1; b.near = 0; b.pop = 0;
+  b.run = [];
   accumulator = 0;
-}
-/* 哪些牆格貼著通道（含斜角）。每關算一次，畫面每幀都要用。
-   斜角也算：不含斜角的話，轉角處會出現一格突兀的暗塊。 */
-let wallEdge = new Uint8Array(N * N);
-function computeWallEdge(g) {
-  const m = new Uint8Array(N * N);
-  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
-    if (g[r][c] !== WALL) continue;
-    let edge = false;
-    for (let dr = -1; dr <= 1 && !edge; dr++) for (let dc = -1; dc <= 1; dc++) {
-      if (!dr && !dc) continue;
-      const nr = r + dr, nc = c + dc;
-      if (nr < 0 || nc < 0 || nr >= N || nc >= N) continue;
-      if (g[nr][nc] !== WALL) { edge = true; break; }
-    }
-    m[r * N + c] = edge ? 1 : 0;
-  }
-  return m;
 }
 // 這一關屬於第幾章（0-based）。CHAPTERS 是升冪的 from 索引表。
 function chapterOf(lv) {
@@ -1223,164 +1649,264 @@ function chapterOf(lv) {
   for (let i = 0; i < CHAPTERS.length; i++) if (lv >= CHAPTERS[i].from) k = i;
   return k;
 }
-function startGame(idx) {
-  level = Math.max(0, Math.min(LEVELS.length - 1, idx | 0));
-  const p = parseLevel(LEVELS[level]);
+function loadBoard(rows, o) {
+  const p = parseLevel(rows);
   grid = p.grid;
-  wallEdge = computeWallEdge(grid);
   startCell = p.start;
   goalCell = p.goal;
+  goals = p.goals;
   switchCell = p.sw;
-  elapsed = 0; fails = 0; anim = 0; fallAt = null;
-  shake = 0; flash = 0; gateFlash = 0;
+  ports = p.ports;
+  lamps = p.lamps;
+  dark = !!(o && o.dark);
+  darkT = 0;
+  elapsed = 0; anim = 0; fallAt = null; fallBall = null;
+  shake = 0; flash = 0; gateT = 0; nearCool = 0;
   gateOpen = false;
-  nameShow = 0;
-  readyT = 0;
-  resetBall();
+  terrainNow = '.';
+  ball = newBall();
+  balls = [ball];
+  ball.home = p.start;
+  if (p.start2) { const b2 = newBall(); b2.home = p.start2; balls.push(b2); }
+  for (const b of balls) resetBall(b);
+}
+function startGame(idx) {
+  mode = 'story';
+  level = Math.max(0, Math.min(LEVELS.length - 1, idx | 0));
+  fails = 0;
+  loadBoard(LEVELS[level], LEVEL_OPT[level]);
   // ⚠ 不直接進 playing。球在玩家還在讀關卡標題時就自己滾走，是「還沒開始就先掉一次」的來源。
   state = 'ready';
+  onBoard();
   hideOverlay();
 }
-// 放行：ready → playing。輕點畫面、按鍵、或明確地把手機傾下去都算。
+// 放行：ready → playing。點一下畫面或按任意鍵；點的那一刻手機的角度就當成水平。
 function beginPlay() {
   if (state !== 'ready') return false;
   state = 'playing';
-  nameShow = 1.4;             // 標題再淡出一下，讓玩家開球後還看得到這關在考什麼
+  recalibrate();
   return true;
 }
-function loseBall(c, r) {
+function loseBall(c, r, b) {
+  b = b || ball;
   fails++;
-  fallAt = { x: c + 0.5, y: r + 0.5 };
+  fallBall = b;
+  fallAt = { x: c + 0.5, y: r + 0.5, dx: b.x - c - 0.5, dy: b.y - r - 0.5 };
   state = 'falling';
   anim = 0;
   shake = 0.4;
-  sfxFall();
+  hooks.fall(b);
 }
 function winLevel() {
-  fallAt = { x: goalCell.c + 0.5, y: goalCell.r + 0.5 };
+  fallBall = balls.find(b => b.last) || ball;
   state = 'cleared';
   anim = 0;
-  sfxClear();
-  const key = String(level);
-  if (times[key] === undefined || elapsed < times[key]) times[key] = Math.round(elapsed * 100) / 100;
-  const s = starFor(fails);
-  if (!stars[key] || s > stars[key]) stars[key] = s;
-  if (level + 1 > cleared) cleared = level + 1;
-  if (fails === 0 && level + 1 > perfects) perfects = level + 1;
   flash = 1;
-  saveProgress();
+  hooks.goal(true);
+  const had = SKINS.filter(skinOpen);
+  if (mode === 'story') {
+    const key = String(level);
+    if (times[key] === undefined || elapsed < times[key]) times[key] = Math.round(elapsed * 100) / 100;
+    const s = starFor(fails);
+    if (!stars[key] || s > stars[key]) stars[key] = s;
+    if (level === cleared) cleared++;
+    while (cleared < LEVELS.length && stars[String(cleared)] > 0) cleared++;
+    perfects = Math.max(perfects, Object.keys(stars).filter(k => stars[k] === 3).length);
+    saveProgress();
+  } else if (mode === 'daily') winDaily();
+  newSkin = SKINS.find(q => skinOpen(q) && !had.includes(q)) || newSkin;
 }
 
 /* ══════════════ 物理 ══════════════ */
 function physStep(h) {
-  const here = cellAt(ball.x, ball.y);
+  for (const b of balls) {
+    if (b.done) continue;
+    if (moveBall(b, h)) return;        // 有球掉洞或過關了，這一步就到這裡
+  }
+  if (balls.length > 1 && !balls[0].done && !balls[1].done) bumpBalls(balls[0], balls[1]);
+}
+function moveBall(b, h) {
+  const flying = b.air > 0;
+  const here = cellAt(b.x, b.y);
 
   // 踏上／離開地形的即時回饋。四個流向都歸成同一個 token，
   // 否則在流裡轉個彎（v→>）就會重新觸發一次音效。
-  const terr = FLOW[here] ? '>' : ((here === '~' || here === ':') ? here : '.');
-  if (terr !== terrainNow) { terrainNow = terr; sfxTerrain(terr); }
+  if (b === balls[0] && !flying) {
+    const terr = FLOW[here] ? '>' : ((here === '~' || here === ':') ? here : '.');
+    if (terr !== terrainNow) { terrainNow = terr; sfxTerrain(terr); }
+  }
 
-  // 1. 重力（由傾斜量決定）。加速度拆成「沿速度」與「垂直速度」兩個分量分別打折：
-  //    冰上轉向能力只剩 12%，但推力還有 45% → 球直直衝出去、明知要轉卻轉不動。
-  const drv = DRIVE[here] === undefined ? 1.0 : DRIVE[here];
-  const trn = TURN[here] === undefined ? 1.0 : TURN[here];
-  const ax = tiltX * GRAVITY, ay = tiltY * GRAVITY;
-  const sp0 = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
+  // 1. 重力（由傾斜量決定）。加速度拆成「沿速度」與「垂直速度」兩個分量分別打折。
+  const air = flying ? AIR_CTRL : 1;
+  const drv = DRIVE[here] === undefined || flying ? 1.0 : DRIVE[here];
+  const trn = TURN[here] === undefined || flying ? 1.0 : TURN[here];
+  const ax = tiltX * GRAVITY * air, ay = tiltY * GRAVITY * air;
+  const sp0 = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
   if (sp0 > 0.25 && drv !== trn) {
-    const ux = ball.vx / sp0, uy = ball.vy / sp0;
-    const along = ax * ux + ay * uy;               // 平行分量（加速／煞車）
+    const ux = b.vx / sp0, uy = b.vy / sp0;
+    const along = ax * ux + ay * uy;                   // 平行分量（加速／煞車）
     const px = ax - along * ux, py = ay - along * uy;  // 垂直分量（轉彎）
-    ball.vx += (along * ux * drv + px * trn) * h;
-    ball.vy += (along * uy * drv + py * trn) * h;
+    b.vx += (along * ux * drv + px * trn) * h;
+    b.vy += (along * uy * drv + py * trn) * h;
   } else {
     // 球幾乎靜止時沒有「速度方向」可分解，退回單一倍率
-    ball.vx += ax * drv * h;
-    ball.vy += ay * drv * h;
+    b.vx += ax * drv * h;
+    b.vy += ay * drv * h;
   }
+  // 1b. 逆流：一個與傾斜無關的定向加速度。它不打折操控，而是直接吃掉玩家可用的傾斜額度。
+  const fl = flying ? null : FLOW[here];
+  if (fl) { b.vx += fl[0] * FLOW_ACCEL * h; b.vy += fl[1] * FLOW_ACCEL * h; }
 
-  // 1b. 逆流：一個與傾斜無關的定向加速度。
-  //     它不打折操控權威（那是 v7 走錯的路），而是直接吃掉玩家可用的傾斜額度：
-  //     想往前就得把傾斜壓在前方，剩下能拿來左右修正的比例自然變少。
-  const fl = FLOW[here];
-  if (fl) { ball.vx += fl[0] * FLOW_ACCEL * h; ball.vy += fl[1] * FLOW_ACCEL * h; }
-
-  // 2. 地形摩擦
-  const fr = FRICTION[here];
-  const damp = Math.exp(-(fr === undefined ? 0.55 : fr) * h);
-  ball.vx *= damp; ball.vy *= damp;
+  // 2. 地形摩擦（在空中幾乎沒有）
+  const fr = flying ? 0.1 : FRICTION[here];
+  const damp = Math.exp(-(fr === undefined ? 0.75 : fr) * h);
+  b.vx *= damp; b.vy *= damp;
 
   // 3. 速度上限 —— 這是防穿牆的核心，不是為了手感
-  const sp = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
-  if (sp > MAX_SPEED) { ball.vx = ball.vx / sp * MAX_SPEED; ball.vy = ball.vy / sp * MAX_SPEED; }
+  const sp = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
+  if (sp > MAX_SPEED) { b.vx = b.vx / sp * MAX_SPEED; b.vy = b.vy / sp * MAX_SPEED; }
 
-  // 4. 位移（順便累積滾動相位，讓球看得出是在滾而不是在滑）
-  const mx = ball.vx * h, my = ball.vy * h;
-  ball.x += mx;
-  ball.y += my;
-  const moved = Math.sqrt(mx * mx + my * my);
-  if (moved > 1e-9) {
-    spin += moved / BALL_R;              // 滾過的弧長 / 半徑 = 轉過的角度
-    spinX = mx / moved; spinY = my / moved;
-  }
+  // 4. 位移（順便轉動球面，讓球看得出是在滾而不是在滑）
+  const mx = b.vx * h, my = b.vy * h;
+  b.x += mx;
+  b.y += my;
+  if (!flying) rollBall(b, mx, my);
 
-  // 5. 牆碰撞（圓 vs AABB，掃描珠子周圍格）
-  const c0 = Math.floor(ball.x - BALL_R) - 1, c1 = Math.floor(ball.x + BALL_R) + 1;
-  const r0 = Math.floor(ball.y - BALL_R) - 1, r1 = Math.floor(ball.y + BALL_R) + 1;
-  for (let r = r0; r <= r1; r++) {
-    for (let c = c0; c <= c1; c++) {
-      if (!isWall(c, r)) continue;
-      const nx = Math.max(c, Math.min(ball.x, c + 1));
-      const ny = Math.max(r, Math.min(ball.y, r + 1));
-      let dx = ball.x - nx, dy = ball.y - ny;
-      let d2 = dx * dx + dy * dy;
-      if (d2 >= BALL_R * BALL_R) continue;
-      let ux, uy;
-      if (d2 < 1e-12) {
-        // 珠心落在牆格內（速度上限下不該發生）→ 朝離格中心最近的邊推出
-        const ex = ball.x - (c + 0.5), ey = ball.y - (r + 0.5);
-        if (Math.abs(ex) > Math.abs(ey)) { ux = ex >= 0 ? 1 : -1; uy = 0; }
-        else { ux = 0; uy = ey >= 0 ? 1 : -1; }
-        ball.x = c + 0.5 + ux * (0.5 + BALL_R);
-        ball.y = r + 0.5 + uy * (0.5 + BALL_R);
-      } else {
-        const d = Math.sqrt(d2);
-        ux = dx / d; uy = dy / d;
-        ball.x = nx + ux * BALL_R;
-        ball.y = ny + uy * BALL_R;
-      }
-      const vn = ball.vx * ux + ball.vy * uy;
-      if (vn < 0) {
-        if (vn < -1.2) sfxWall(-vn);     // 只有真的撞上去才出聲，擦過不算
-        ball.vx -= (1 + RESTITUTION) * vn * ux;
-        ball.vy -= (1 + RESTITUTION) * vn * uy;
-      }
-    }
+  // 5. 牆碰撞
+  hitWalls(b);
+
+  if (flying) {
+    b.air -= h;
+    if (b.air <= 0) { b.air = 0; hooks.land(b); } else return false;   // 還在空中：下面的東西都碰不到
   }
 
   // 6a. 開關：珠心壓過開關就永久開門（本關重玩才復位）。
   //     ⚠ 掉洞不會把門關回去 —— 繞去踩開關的路已經走過了，再罰一次只是磨耐性。
-  //       失誤的代價由星等承擔（掉一次就拿不到三星），不必再疊一層重走。
   if (switchCell && !gateOpen) {
-    const dx = ball.x - (switchCell.c + 0.5), dy = ball.y - (switchCell.r + 0.5);
+    const dx = b.x - (switchCell.c + 0.5), dy = b.y - (switchCell.r + 0.5);
     if (dx * dx + dy * dy < SWITCH_R * SWITCH_R) {
       gateOpen = true;
-      gateFlash = 1;
-      sfxSwitch();
+      hooks.sw();
     }
   }
+  // 6b. 傳送圈：速度原封不動帶過去。出來的那一圈要先離開才會再作用，不然會來回跳
+  for (let i = 0; i < ports.length; i++) {
+    const p = ports[i], d2 = (b.x - p.c - 0.5) ** 2 + (b.y - p.r - 0.5) ** 2;
+    if (b.tele === i) { if (d2 > 0.81) b.tele = -1; continue; }
+    if (d2 < PORTAL_R * PORTAL_R && p.to >= 0) {
+      const q = ports[p.to];
+      hooks.port(p, q, b);
+      b.x = q.c + 0.5; b.y = q.r + 0.5; b.tele = p.to;
+      b.run.push(null);
+      break;
+    }
+  }
+  // 6c. 燈
+  for (const L of lamps) {
+    if (L.lit || (b.x - L.c - 0.5) ** 2 + (b.y - L.r - 0.5) ** 2 > LAMP_R * LAMP_R) continue;
+    L.lit = true;
+    hooks.lamp(L);
+  }
+  // 6d. 跳板：夠快才飛
+  const pad = PAD[cellAt(b.x, b.y)];
+  if (pad && b.vx * pad[0] + b.vy * pad[1] >= JUMP_MIN) {
+    b.air = AIR_TIME;
+    hooks.jump(b);
+    return false;
+  }
 
-  // 6. 洞判定（珠心進入洞口半徑就掉）
-  const bc = Math.floor(ball.x), br = Math.floor(ball.y);
+  // 7. 洞判定（珠心進入洞口半徑就掉）
+  const bc = Math.floor(b.x), br = Math.floor(b.y);
   for (let dr = -1; dr <= 1; dr++) {
     for (let dc = -1; dc <= 1; dc++) {
       const c = bc + dc, r = br + dr;
       const ch = cellCh(c, r);
       if (ch !== HOLE && ch !== GOAL) continue;
-      const dx = ball.x - (c + 0.5), dy = ball.y - (r + 0.5);
-      if (dx * dx + dy * dy >= HOLE_R * HOLE_R) continue;
-      if (ch === GOAL) winLevel(); else loseBall(c, r);
-      return;
+      const dx = b.x - (c + 0.5), dy = b.y - (r + 0.5), d2 = dx * dx + dy * dy;
+      if (d2 >= HOLE_R * HOLE_R) {
+        if (ch === HOLE && d2 < 0.4 && sp > 1.3) b.near = 0.4;      // 擦過洞邊
+        continue;
+      }
+      if (ch === HOLE) { loseBall(c, r, b); return true; }
+      const g = goals.find(q => q.c === c && q.r === r);
+      if (g && g.taken) continue;                                  // 另一顆球已經佔住這個終點
+      if (g) g.taken = true;
+      b.done = true;
+      for (const q of balls) q.last = q === b;
+      fallAt = { x: c + 0.5, y: r + 0.5, dx, dy };
+      if (balls.every(q => q.done)) { winLevel(); return true; }
+      hooks.goal(false, b);
+      return false;
     }
+  }
+  if (b.near > 0) {
+    b.near -= h;
+    if (b.near <= 0 && nearCool <= 0) { nearCool = 4; hooks.near(b); }
+  }
+  return false;
+}
+// 圓 vs 方格，掃描珠子周圍的格子
+function hitWalls(b) {
+  const c0 = Math.floor(b.x - BALL_R) - 1, c1 = Math.floor(b.x + BALL_R) + 1;
+  const r0 = Math.floor(b.y - BALL_R) - 1, r1 = Math.floor(b.y + BALL_R) + 1;
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      if (!isWall(c, r)) continue;
+      const nx = Math.max(c, Math.min(b.x, c + 1));
+      const ny = Math.max(r, Math.min(b.y, r + 1));
+      const dx = b.x - nx, dy = b.y - ny;
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= BALL_R * BALL_R) continue;
+      let ux, uy;
+      if (d2 < 1e-12) {
+        // 珠心落在牆格內（速度上限下不該發生）→ 朝離格中心最近的邊推出
+        const ex = b.x - (c + 0.5), ey = b.y - (r + 0.5);
+        if (Math.abs(ex) > Math.abs(ey)) { ux = ex >= 0 ? 1 : -1; uy = 0; }
+        else { ux = 0; uy = ey >= 0 ? 1 : -1; }
+        b.x = c + 0.5 + ux * (0.5 + BALL_R);
+        b.y = r + 0.5 + uy * (0.5 + BALL_R);
+      } else {
+        const d = Math.sqrt(d2);
+        ux = dx / d; uy = dy / d;
+        b.x = nx + ux * BALL_R;
+        b.y = ny + uy * BALL_R;
+      }
+      const vn = b.vx * ux + b.vy * uy;
+      if (vn < 0) {
+        if (vn < -1.2) hooks.wall(-vn, nx, ny, b);     // 只有真的撞上去才算，擦過不算
+        b.vx -= (1 + RESTITUTION) * vn * ux;
+        b.vy -= (1 + RESTITUTION) * vn * uy;
+      }
+    }
+  }
+}
+// 兩顆球互撞：一樣重，沿著連線把速度換過去
+function bumpBalls(p, q) {
+  const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy);
+  if (d >= BALL_R * 2 || d < 1e-9 || (p.air > 0) !== (q.air > 0)) return;
+  const ux = dx / d, uy = dy / d, push = (BALL_R * 2 - d) / 2;
+  p.x -= ux * push; p.y -= uy * push;
+  q.x += ux * push; q.y += uy * push;
+  const vn = (q.vx - p.vx) * ux + (q.vy - p.vy) * uy;
+  if (vn < 0) {
+    const j = -vn * 0.85;
+    p.vx -= ux * j; p.vy -= uy * j;
+    q.vx += ux * j; q.vy += uy * j;
+    if (vn < -1.2) hooks.wall(-vn, p.x + ux * BALL_R, p.y + uy * BALL_R, p);
+  }
+  hitWalls(p); hitWalls(q);
+}
+/* 球面轉動。從上面看，球往 (ux,uy) 滾，最靠近眼睛的那一點就往 (ux,uy) 跑。
+   rot 是 3×3（列優先）：把球面上的點轉到畫面座標（x 右、y 下、z 朝眼睛）。 */
+function rollBall(b, mx, my) {
+  const d = Math.sqrt(mx * mx + my * my);
+  if (d < 1e-7) return;
+  const ux = mx / d, uy = my / d, a = d / BALL_R, c = Math.cos(a), s = Math.sin(a), m = b.rot;
+  for (let k = 0; k < 3; k++) {
+    const x = m[k], y = m[3 + k], z = m[6 + k];
+    const u = ux * x + uy * y, v = -uy * x + ux * y;
+    const u2 = u * c + z * s;
+    m[k] = ux * u2 - uy * v; m[3 + k] = uy * u2 + ux * v; m[6 + k] = -u * s + z * c;
   }
 }
 
@@ -1395,16 +1921,12 @@ function update(dt) {
   // juice 衰減
   if (shake > 0) shake = Math.max(0, shake - dt * 1.7);
   if (flash > 0) flash = Math.max(0, flash - dt * 1.9);
-  if (nameShow > 0) nameShow = Math.max(0, nameShow - dt);
-  if (gateFlash > 0) gateFlash = Math.max(0, gateFlash - dt * 0.9);
-
-  if (state === 'ready') {
-    readyT += dt;
-    // 明確把手機傾下去也算開球 —— 傾斜玩家不必為了開始而先騰出一隻手去點螢幕
-    if (Math.abs(targetTiltX) > 0.30 || Math.abs(targetTiltY) > 0.30) beginPlay();
-    // ⚠ 放行的那一幀不能直接 return，否則那一幀的 dt 被吃掉，物理就跟幀率有關了
-    if (state !== 'playing') return;
-  }
+  if (nearCool > 0) nearCool -= dt;
+  if (gateOpen && gateT < 1) gateT = Math.min(1, gateT + dt * 2.6);
+  for (const b of balls) if (b.pop < 1) b.pop = Math.min(1, b.pop + dt * 4);
+  for (const L of lamps) if (L.lit && L.t < 1) L.t = Math.min(1, L.t + dt * 2);
+  const wantDark = dark && (state === 'playing' || state === 'falling' || state === 'paused') ? 1 : 0;
+  darkT += (wantDark - darkT) * Math.min(1, dt * (wantDark ? 3 : 6));
 
   if (state === 'playing') {
     elapsed += dt;
@@ -1419,12 +1941,23 @@ function update(dt) {
     if (n >= MAX_SUBSTEPS) accumulator = 0;
   } else if (state === 'falling') {
     anim += dt;
-    if (anim >= FALL_TIME) { resetBall(); state = 'playing'; anim = 0; fallAt = null; }
+    if (anim >= FALL_TIME) {
+      anim = 0;
+      const b = fallBall || ball;
+      fallAt = null; fallBall = null;
+      if (mode === 'deep' && deepLose()) return;
+      resetBall(b);
+      state = 'playing';
+    }
   } else if (state === 'cleared') {
     anim += dt;
     if (anim >= CLEAR_TIME) {
-      if (level + 1 >= LEVELS.length) { state = 'finished'; showFinished(); }
-      else { showCleared(); }
+      if (mode === 'deep') deepNext();
+      else if (mode === 'demo') endDemo();
+      else if (mode === 'show') showNext();
+      else if (mode === 'daily') showDailyDone();
+      else if (level + 1 >= LEVELS.length) showFinished();
+      else showCleared();
     }
   }
 }
@@ -1435,7 +1968,7 @@ function setTilt(ax, ay) {
   targetTiltY = Math.max(-1, Math.min(1, ay));
 }
 
-// 依螢幕方向把 beta/gamma 換算成螢幕座標的傾斜
+// 依螢幕方向把 beta/gamma（或對應的重力分量）換算成螢幕座標
 function orientationToTilt(beta, gamma, angle) {
   let ax, ay;
   if (angle === 90) { ax = beta; ay = -gamma; }
@@ -1451,366 +1984,1300 @@ function screenAngle() {
   } catch (e) {}
   return 0;
 }
+/* 手機姿勢 → 前後傾幾度、左右傾幾度。
+   用重力往哪邊拉來算，不直接拿 beta／gamma 相減：手機拿得很直（beta 接近 90°）的時候
+   gamma 會亂跳，躺著玩就是這種角度。 */
+function poseOf(beta, gamma, angle) {
+  const q = Math.PI / 180, cb = Math.cos(beta * q);
+  const s = orientationToTilt(Math.sin(beta * q), cb * Math.sin(gamma * q), angle);   // 螢幕右、螢幕下
+  const z = cb * Math.cos(gamma * q);                                                 // 往螢幕裡
+  const p = Math.atan2(s[1], z) / q;
+  let r = Math.asin(Math.max(-1, Math.min(1, s[0]))) / q;
+  if (Math.abs(p) > 100) r = -r;        // 躺著、螢幕朝下看：左右要反過來才順手
+  return { p, r, a: angle };
+}
 function onOrientation(e) {
-  if (e.beta === null || e.gamma === null) return;
-  lastBeta = e.beta; lastGamma = e.gamma;
-  if (calBeta === null) { calBeta = e.beta; calGamma = e.gamma; }
-  const t = orientationToTilt(e.beta - calBeta, e.gamma - calGamma, screenAngle());
-  const nx = Math.max(-MAX_TILT_DEG, Math.min(MAX_TILT_DEG, t[0] * sens)) / MAX_TILT_DEG;
-  const ny = Math.max(-MAX_TILT_DEG, Math.min(MAX_TILT_DEG, t[1] * sens)) / MAX_TILT_DEG;
-  controlMode = 'tilt';
-  setTilt(nx, ny);
+  if (e.beta === null || e.gamma === null || e.beta === undefined) return;
+  if (ctrlPref === 'drag' || performance.now() - keyAt < 3000) return;      // 正在用鍵盤的話，感測器先讓開
+  const P = lastPose = poseOf(e.beta, e.gamma, screenAngle());
+  if (!cal || cal.a !== P.a) cal = P;                // 第一筆、或螢幕轉了方向
+  let dp = P.p - cal.p;
+  if (dp > 180) dp -= 360; else if (dp < -180) dp += 360;
+  const soft = v => Math.abs(v) < 0.7 ? 0 : v - Math.sign(v) * 0.7;      // 手抖的那 0.7 度不算
+  if (controlMode !== 'tilt') { controlMode = 'tilt'; onHud(); }
+  setTilt(soft((P.r - cal.r) * sens) / MAX_TILT_DEG, soft(dp * sens) / MAX_TILT_DEG);
 }
-function recalibrate() { calBeta = lastBeta; calGamma = lastGamma; setTilt(0, 0); tiltX = 0; tiltY = 0; }
-
-function keyTilt() {
-  if (controlMode === 'tilt') return;
-  const l = keys['ArrowLeft'] || keys['a'] || keys['A'];
-  const r = keys['ArrowRight'] || keys['d'] || keys['D'];
-  const u = keys['ArrowUp'] || keys['w'] || keys['W'];
-  const dn = keys['ArrowDown'] || keys['s'] || keys['S'];
-  setTilt((r ? 1 : 0) - (l ? 1 : 0), (dn ? 1 : 0) - (u ? 1 : 0));
+function recalibrate() {
+  if (lastPose) cal = lastPose;
+  setTilt(0, 0); tiltX = 0; tiltY = 0;
 }
 
+// 鍵盤：按越久傾越多，點一下只傾一點點；按著 Shift 最多傾一半
+let keyX = 0, keyY = 0, keyAt = -1e9;
+function keyTilt(dt) {
+  const on = (...a) => a.some(k => keys[k]);
+  const tx = (on('ArrowRight', 'd', 'D') ? 1 : 0) - (on('ArrowLeft', 'a', 'A') ? 1 : 0);
+  const ty = (on('ArrowDown', 's', 'S') ? 1 : 0) - (on('ArrowUp', 'w', 'W') ? 1 : 0);
+  if (tx || ty) { controlMode = 'keys'; keyAt = performance.now(); }
+  else if (controlMode !== 'keys') { keyX = keyY = 0; return; }
+  const m = keys.Shift ? 0.5 : 1, go = (v, t) => {
+    const s = (t ? (v * t < 0 ? 14 : 5) : 11) * dt;      // 反方向、放開都比較快
+    return v < t * m ? Math.min(t * m, v + s) : Math.max(t * m, v - s);
+  };
+  keyX = go(keyX, tx); keyY = go(keyY, ty);
+  setTilt(keyX, keyY);
+}
+/* ══════════════ 產生盤面 ══════════════
+   每日一盤、無底洞都在手機上當場產生；新增關卡時也用同一份程式（開發時挑好種子，產出存成 LEVELS）。
+   結構：19x19 細格 = 6x6 粗格迷宮（每粗格 2x2 細格，牆厚 1）。 */
+function rng(seed) {
+  return function () {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const GM = 6, GD = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+const gx = id => id % GM, gy = id => (id / GM) | 0;
+const gc0 = id => 1 + 3 * gx(id), gr0 = id => 1 + 3 * gy(id);      // 粗格左上角那一細格
+const floorCh = ch => ch === OPEN || ch === ICE || ch === SAND || !!FLOW[ch];
+const pickOf = (R, list) => list[Math.floor(R() * list.length)];
+
+// 完美迷宮（任兩格剛好一條路）。straight 越大越愛走直線，跳板需要直線助跑
+function gMaze(R, straight) {
+  const seen = new Uint8Array(GM * GM), link = Array.from({ length: GM * GM }, () => new Set());
+  const st = [[0, -1]];
+  seen[0] = 1;
+  while (st.length) {
+    const [id, last] = st[st.length - 1], opts = [];
+    for (let k = 0; k < 4; k++) {
+      const x = gx(id) + GD[k][0], y = gy(id) + GD[k][1];
+      if (x >= 0 && y >= 0 && x < GM && y < GM && !seen[y * GM + x]) opts.push(k);
+    }
+    if (!opts.length) { st.pop(); continue; }
+    const k = opts.includes(last) && R() < straight ? last : pickOf(R, opts);
+    const to = (gy(id) + GD[k][1]) * GM + gx(id) + GD[k][0];
+    link[id].add(to); link[to].add(id);
+    seen[to] = 1;
+    st.push([to, k]);
+  }
+  return link;
+}
+function gFrom(link, a) {                       // 從 a 出發到每一格：距離和前一格
+  const d = new Int16Array(GM * GM).fill(-1), prev = new Int16Array(GM * GM).fill(-1), q = [a];
+  d[a] = 0;
+  for (let h = 0; h < q.length; h++) for (const n of link[q[h]]) if (d[n] < 0) { d[n] = d[q[h]] + 1; prev[n] = q[h]; q.push(n); }
+  return { d, prev };
+}
+function gPath(link, a, b) {
+  const { d, prev } = gFrom(link, a);
+  if (d[b] < 0) return null;
+  const out = [b];
+  while (out[0] !== a) out.unshift(prev[out[0]]);
+  return out;
+}
+function gFar(link, a, R) {                     // 離 a 最遠的死路（差一兩步的也算，才有變化）
+  const { d } = gFrom(link, a);
+  let mx = 0;
+  for (const v of d) if (v > mx) mx = v;
+  const c = [];
+  for (let i = 0; i < d.length; i++) if (d[i] >= Math.max(1, mx - 2) && link[i].size === 1) c.push(i);
+  return c.length ? pickOf(R, c) : -1;
+}
+function gGrid(link, kept) {                    // 粗格 → 細格
+  const g = Array.from({ length: N }, () => new Array(N).fill(WALL));
+  for (const id of kept) {
+    const c = gc0(id), r = gr0(id);
+    for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) g[r + y][c + x] = OPEN;
+    for (const n of link[id]) if (kept.has(n)) for (const [x, y] of gLink(id, n)) g[y][x] = OPEN;
+  }
+  return g;
+}
+function gLink(a, b) {                          // 兩個粗格之間那兩細格
+  const dx = gx(b) - gx(a), dy = gy(b) - gy(a), c = gc0(a), r = gr0(a);
+  if (dx > 0) return [[c + 2, r], [c + 2, r + 1]];
+  if (dx < 0) return [[c - 1, r], [c - 1, r + 1]];
+  if (dy > 0) return [[c, r + 2], [c + 1, r + 2]];
+  return [[c, r - 1], [c + 1, r - 1]];
+}
+const gDir = (a, b) => [gx(b) - gx(a), gy(b) - gy(a)];
+const dirCh = d => (d[0] > 0 ? '>' : d[0] < 0 ? '<' : d[1] > 0 ? 'v' : '^');
+const padCh = d => (d[0] > 0 ? 'R' : d[0] < 0 ? 'L' : d[1] > 0 ? 'D' : 'U');
+function gCorner(id, dir, R) {                  // 粗格裡「沿 dir 方向最裡面」的那一細格
+  const c = gc0(id), r = gr0(id);
+  return [dir[0] ? c + (dir[0] > 0 ? 1 : 0) : c + (R() < .5 ? 0 : 1), dir[1] ? r + (dir[1] > 0 ? 1 : 0) : r + (R() < .5 ? 0 : 1)];
+}
+
+/* o：path[下限,上限]（粗格數）、holes[下限,上限]、traps、density、branch（死路多長）、straight、
+      ice／sand／flow：[段數, 每段多長]、holeOnIce、gate、portals（幾對）、decoy（假的傳送圈）、
+      jumps（幾個跳板）、lamps（幾盞燈）、start／drop（無底洞：從上一層掉下來的地方開始）。
+   做不出來就回 null，換一個種子再試。 */
+function makeBoard(o, R) {
+  const link = gMaze(R, o.straight || 0);
+  const start = o.start || 0;
+  let goal = GM * GM - 1;
+  if (o.start !== undefined) {
+    const { d } = gFrom(link, start), c = [];
+    const want = o.portals ? [4, 99] : o.path;
+    for (let i = 0; i < d.length; i++) if (d[i] + 1 >= want[0] && d[i] + 1 <= want[1]) c.push(i);
+    if (!c.length) return null;
+    goal = pickOf(R, c);
+  }
+
+  // ① 主路：一般是一條；有傳送圈就剪成好幾段
+  const legs = [gPath(link, start, goal)];
+  const portAt = [];
+  for (let n = 0; n < (o.portals || 0); n++) {
+    const leg = legs.pop();
+    if (leg.length < 4) return null;
+    const k = 1 + Math.floor(R() * (leg.length - 3));
+    link[leg[k]].delete(leg[k + 1]); link[leg[k + 1]].delete(leg[k]);
+    const A = gFar(link, leg[0], R), B = gFar(link, goal, R);
+    if (A < 0 || B < 0) return null;
+    const la = gPath(link, leg[0], A), lb = gPath(link, B, goal);
+    if (la.length < 4 || lb.length < 4) return null;
+    legs.push(la, lb);
+    portAt.push([A, gDir(la[la.length - 2], A), B, gDir(lb[1], B)]);
+  }
+  const len = legs.reduce((t, l) => t + l.length, 0);
+  if (len < o.path[0] || len > o.path[1]) return null;
+
+  // ② 留下主路＋幾條短死路，其他填實
+  const kept = new Set(legs.flat()), branchOf = new Map();
+  legs.forEach((leg, li) => leg.forEach((p, pi) => {
+    for (const nx of [...link[p]]) {
+      if (!(o.branch > 0) || kept.has(nx) || R() > 0.55) continue;
+      let cur = nx, prev = p;
+      for (let n = 0; n < o.branch; n++) {
+        kept.add(cur);
+        if (!branchOf.has(cur)) branchOf.set(cur, [li, pi]);
+        const nexts = [...link[cur]].filter(x => x !== prev && !kept.has(x));
+        if (!nexts.length) break;
+        prev = cur; cur = pickOf(R, nexts);
+      }
+    }
+  }));
+  // 假的傳送圈：兩頭都在死路裡，踩了只是浪費時間
+  const decoys = [];
+  if (o.decoy) {
+    const ends = [...branchOf.keys()].filter(id => [...link[id]].filter(x => kept.has(x)).length === 1);
+    if (!ends.length) return null;
+    const a = pickOf(R, ends), same = ends.filter(id => id !== a && branchOf.get(id)[0] === branchOf.get(a)[0]);   // 兩頭在同一段，才不會變捷徑
+    if (!same.length) return null;
+    const b = pickOf(R, same);
+    decoys.push(a, b);
+  }
+  const g = gGrid(link, kept);
+  const used = legs.map(() => new Set());           // 這些路段有別的東西，不放洞也不鋪地形
+
+  // ③ 跳板：直線助跑 → 跳板 → 一整排洞 → 落地
+  let jumps = 0;
+  if (o.jumps) {
+    const cand = [];
+    legs.forEach((leg, li) => {
+      for (let i = 0; i + 2 < leg.length; i++) {
+        const a = gDir(leg[i], leg[i + 1]), b = gDir(leg[i + 1], leg[i + 2]);
+        if (a[0] === b[0] && a[1] === b[1] && !(li === legs.length - 1 && i + 2 === leg.length - 1)) cand.push([li, i]);
+      }
+    });
+    while (cand.length && jumps < o.jumps) {
+      const [li, i] = cand.splice(Math.floor(R() * cand.length), 1)[0], leg = legs[li], u = used[li];
+      if ([i, i + 1, i + 2].some(x => u.has(x))) continue;
+      [i, i + 1, i + 2].forEach(x => u.add(x));
+      const d = gDir(leg[i + 1], leg[i + 2]), pit = gLink(leg[i + 1], leg[i + 2]);
+      for (const [c, r] of pit) { g[r][c] = HOLE; g[r - d[1]][c - d[0]] = padCh(d); }
+      jumps++;
+    }
+    if (jumps < o.jumps) return null;
+  }
+
+  // ④ 地形：一定要成片，單獨一格球 0.4 秒就過去了，感覺不出來
+  const iced = legs.map(() => new Set());
+  const lay = (spec, ch) => {
+    for (let k = 0; spec && k < spec[0]; k++) {
+      let done = false;
+      for (let t = 0; t < 40 && !done; t++) {
+        const li = Math.floor(R() * legs.length), leg = legs[li], st = 1 + Math.floor(R() * Math.max(1, leg.length - 2 - spec[1]));
+        const idx = [];
+        for (let i = st; i < st + spec[1] && i < leg.length - 1; i++) idx.push(i);
+        if (idx.length < Math.min(2, spec[1]) || idx.some(i => used[li].has(i))) continue;
+        done = true;
+        for (const i of idx) {
+          used[li].add(i);
+          const c = ch || dirCh(gDir(leg[i + 1], leg[i]));      // 逆流：跟行進方向相反
+          if (ch === ICE) iced[li].add(i);
+          for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) if (g[gr0(leg[i]) + y][gc0(leg[i]) + x] === OPEN) g[gr0(leg[i]) + y][gc0(leg[i]) + x] = c;
+          for (const [x, y] of gLink(leg[i], leg[i + 1])) if (g[y][x] === OPEN) g[y][x] = c;
+        }
+      }
+      if (!done) return false;
+    }
+    return true;
+  };
+  const jumpUsed = used.map(u => new Set(u));
+  if (!lay(o.sand, SAND) || !lay(o.ice, ICE) || !lay(o.flow, null)) return null;
+
+  // ⑤ 門和開關：門在主路上，開關藏在門前面就走得到的死路裡
+  if (o.gate) {
+    const leg = legs[0], ks = [];
+    for (let k = Math.max(2, Math.floor(leg.length * 0.45)); k < leg.length - 2; k++) if (!jumpUsed[0].has(k) && !jumpUsed[0].has(k + 1)) ks.push(k);
+    let ok = false;
+    while (ks.length && !ok) {
+      const k = ks.splice(Math.floor(R() * ks.length), 1)[0], cells = gLink(leg[k], leg[k + 1]);
+      if (!cells.every(([c, r]) => g[r][c] === OPEN)) continue;
+      const sw = [...branchOf].filter(([id, [li, pi]]) => li === 0 && pi <= k && !decoys.includes(id)).map(e => e[0]);
+      if (!sw.length) continue;
+      const id = pickOf(R, sw), c = gc0(id) + (R() < .5 ? 0 : 1), r = gr0(id) + (R() < .5 ? 0 : 1);
+      for (const [x, y] of cells) g[y][x] = GATE;
+      g[r][c] = SWITCH;
+      ok = true;
+    }
+    if (!ok) return null;
+  }
+
+  // ⑥ 傳送圈
+  const portCell = (id, dir, k) => { const [c, r] = gCorner(id, dir, R); g[r][c] = String(k); };
+  portAt.forEach(([A, da, B, db], i) => { portCell(A, da, i + 1); portCell(B, db, i + 1); });
+  if (decoys.length) decoys.forEach(id => {
+    const from = [...link[id]].find(x => kept.has(x));
+    portCell(id, gDir(from, id), portAt.length + 1);
+  });
+
+  // ⑦ 陷阱：洞貼著通道一側（走另一邊）、左右交錯（S 形）、轉角外側（收不住就甩進去）
+  let holes = 0;
+  const put = (c, r) => { if (floorCh(g[r][c])) { g[r][c] = HOLE; holes++; } };
+  legs.forEach((leg, li) => {
+    let flip = R() < 0.5;
+    for (let k = 1; k < leg.length - 1; k++) {
+      if (jumpUsed[li].has(k)) continue;
+      const a = gDir(leg[k - 1], leg[k]), b = gDir(leg[k], leg[k + 1]), straight = a[0] === b[0] && a[1] === b[1];
+      const icy = iced[li].has(k);
+      if (icy && !o.holeOnIce) continue;
+      if (R() > o.density) continue;
+      // 冰上只放同一側的洞：考驗事前選邊，不是臨時閃 —— 冰上臨時閃等於不可能
+      const how = icy ? 'side' : pickOf(R, o.traps);
+      const c0 = gc0(leg[k]), r0 = gr0(leg[k]), c1 = c0 + 1, r1 = r0 + 1;
+      if (!straight) {
+        if (o.traps.includes('corner')) put((a[0] > 0 || b[0] < 0) ? c1 : c0, (a[1] > 0 || b[1] < 0) ? r1 : r0);
+        continue;
+      }
+      if (a[0] !== 0) put(R() < .5 ? c0 : c1, flip ? r0 : r1);
+      else put(flip ? c0 : c1, R() < .5 ? r0 : r1);
+      if (how === 'zigzag' && !icy) flip = !flip;
+    }
+  });
+  if (holes < o.holes[0] || holes > o.holes[1]) return null;
+
+  // ⑧ 燈：平均分散在路上
+  for (let n = 0; n < (o.lamps || 0); n++) {
+    const all = legs.flat(), id = all[Math.round((n + 1) / (o.lamps + 1) * (all.length - 1))];
+    const cs = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => [gc0(id) + x, gr0(id) + y]).filter(([c, r]) => floorCh(g[r][c]));
+    if (!cs.length) return null;
+    const [c, r] = pickOf(R, cs);
+    g[r][c] = LAMP;
+  }
+
+  const sc = gc0(start) + (o.drop ? 1 : 0), sr = gr0(start) + (o.drop ? 1 : 0);
+  if (!floorCh(g[sr][sc]) || !floorCh(g[gr0(goal) + 1][gc0(goal) + 1])) return null;
+  g[sr][sc] = START;
+  g[gr0(goal) + 1][gc0(goal) + 1] = GOAL;
+  const rows = g.map(r => r.join(''));
+  if (!levelSolvable(rows).ok) return null;
+  // 跳板、傳送圈不能是裝飾：假裝沒有它們，就應該過不去
+  if (o.jumps && !o.gate && verifyLevel(rows, 0.1, { noJump: true }).ok) return null;
+  if (o.portals && !o.gate && verifyLevel(rows, 0.1, { noPort: true }).ok) return null;
+  return rows;
+}
+function boardFrom(o, seed) {                  // 換種子試到做出來為止
+  for (let t = 0; t < 600; t++) {
+    const rows = makeBoard(o, rng(seed + t * 7919));
+    if (rows) return rows;
+  }
+  return null;
+}
+
+/* ── 每日一盤：同一天每個人都是同一盤，一週七種口味 ── */
+const dayKey = off => {
+  const d = new Date(Date.now() + (off || 0) * 864e5), p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+};
+const DAILY = [
+  { name: '星期天：停電的冰', dark: true, o: { path: [15, 22], holes: [5, 10], traps: ['side', 'corner'], density: .5, branch: 1, ice: [2, 3], lamps: 2 } },
+  { name: '星期一：暖身', o: { path: [13, 18], holes: [5, 9], traps: ['side', 'zigzag'], density: .6, branch: 1 } },
+  { name: '星期二：溜冰', o: { path: [15, 21], holes: [6, 11], traps: ['side', 'corner'], density: .65, branch: 1, ice: [2, 4], holeOnIce: true } },
+  { name: '星期三：沙坑', o: { path: [15, 21], holes: [8, 13], traps: ['zigzag', 'corner'], density: .75, branch: 1, sand: [2, 3] } },
+  { name: '星期四：逆流', o: { path: [15, 21], holes: [7, 12], traps: ['side', 'corner'], density: .68, branch: 1, flow: [2, 3] } },
+  { name: '星期五：傳送', o: { path: [14, 24], holes: [6, 11], traps: ['side', 'corner'], density: .6, branch: 1, portals: 2 } },
+  { name: '星期六：飛越', o: { path: [13, 20], holes: [4, 9], traps: ['side', 'corner'], density: .55, branch: 1, straight: .75, jumps: 2 } },
+];
+function dailyBoard(key) {
+  const [y, m, d] = key.split('-').map(Number), D = DAILY[new Date(y, m - 1, d).getDay()];
+  return { rows: boardFrom(D.o, y * 10000 + m * 100 + d) || LEVELS[(y + m + d) % 30], name: D.name, dark: !!D.dark };
+}
+function winDaily() {
+  const s = starFor(fails), k = dayKey();
+  if (daily.d !== k) {
+    daily.streak = daily.d === dayKey(-1) ? (daily.streak || 0) + 1 : 1;
+    daily.total = (daily.total || 0) + 1;
+    daily.d = k; daily.s = s;
+    if (daily.streak >= 7) lsSet('maze_sun', '1');          // 拿到的球不會因為中斷就收回去
+  } else if (s > daily.s) daily.s = s;
+  lsSet('maze_daily', JSON.stringify(daily));
+}
+
+/* ── 無底洞：掉進終點就掉到下一層，從掉下來的地方繼續。三顆球，每五層多一顆 ── */
+const DEEP = [
+  {}, { zz: 1 }, { ice: [1, 3] }, { sand: [1, 3] }, { dark: true, lamps: 1 },
+  { flow: [1, 3] }, { ice: [1, 4], holeOnIce: true }, { portals: 1 }, { flow: [1, 3], ice: [1, 2] }, { dark: true, ice: [1, 3] },
+  { jumps: 1, straight: .75 }, { gate: true, branch: 2 }, { portals: 1, ice: [1, 3] }, { sand: [1, 2], flow: [1, 3] }, { dark: true, portals: 1 },
+  { jumps: 1, straight: .75, ice: [1, 2] }, { gate: true, branch: 2, flow: [1, 2] }, { ice: [2, 3], holeOnIce: true, zz: 1 }, { portals: 2 }, { dark: true, jumps: 1, straight: .75 },
+];
+function deepSpec(d) {
+  const k = DEEP[(d - 1) % DEEP.length], t = Math.min(1, (d - 1) / 30);
+  return Object.assign({
+    path: k.portals ? [9, 18] : [8, 12 + Math.round(t * 5)],
+    holes: [d === 1 ? 1 : 2, 12], density: .34 + t * .5, branch: 1, straight: .25,
+    traps: d < 3 ? ['side'] : k.zz ? ['zigzag'] : ['side', 'zigzag', 'corner'],
+  }, k);
+}
+let deep = { floor: 1, balls: 3, seed: 1, cell: 0 };
+function deepBoard() {
+  const spec = deepSpec(deep.floor);
+  const o = Object.assign({}, spec, { start: deep.cell, drop: deep.floor > 1 });
+  let rows = boardFrom(o, deep.seed + deep.floor * 100003);
+  // 掉下來的地方剛好做不出這一種：先拿掉花樣再試，最後才用現成的關卡
+  if (!rows) rows = boardFrom({ path: [7, 16], holes: [1, 12], density: spec.density, branch: 1, traps: spec.traps, start: deep.cell, drop: o.drop }, deep.seed + deep.floor * 100003 + 7);
+  if (!rows) rows = LEVELS[deep.floor % 30];
+  return { rows, dark: !!spec.dark };
+}
+function startDeep() {
+  deep = { floor: 1, balls: 3, seed: Math.floor(Math.random() * 1e9), cell: 0, up: 0 };
+  deepFloor();
+}
+function deepFloor() {
+  mode = 'deep';
+  const b = deepBoard();
+  fails = 0;
+  loadBoard(b.rows, { dark: b.dark });
+  state = 'ready';                             // 第一層點一下才開始；之後每層看一下地形就自動放球
+  deep.wait = .95;
+  if (deep.floor > 1) { zoomDir = 1; zoomT = 1; } else { zoomDir = 0; zoomT = 0; }
+  onBoard();
+  hideOverlay();
+}
+function deepLose() {                          // 掉一顆；回 true＝沒球了
+  deep.balls--;
+  if (deep.balls > 0) return false;
+  const best = deep.floor > deepBest;
+  if (best) { deepBest = deep.floor; lsSet('maze_deep', deepBest); }
+  state = 'menu';
+  showDeepOver(best);
+  return true;
+}
+function deepNext() {
+  deep.cell = Math.floor((goalCell.r - 1) / 3) * GM + Math.floor((goalCell.c - 1) / 3);
+  deep.floor++;
+  if (deep.floor > deepBest) { deepBest = deep.floor; lsSet('maze_deep', deepBest); }
+  if (deep.floor % 5 === 1 && deep.balls < 5) { deep.balls++; deep.up = 2.2; }
+  deepFloor();
+}
+
+/* ══════════════ 會自己走的球 ══════════════
+   選單後面的示範、卡關時的「看示範」都是它在玩：先在細格上找一條離洞遠的路，再用傾斜把球帶過去。
+   雙球關不會。 */
+const BQ = 4;                                  // 一格切四份
+function botPath(rows, P, from, to, open) {
+  const M = N * BQ, cost = new Float32Array(M * M);
+  const at = (c, r) => (rows[r] ? rows[r][c] : undefined) || WALL;
+  for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) {
+    const x = (i + .5) / BQ, y = (j + .5) / BQ, cc = Math.floor(x), rr = Math.floor(y);
+    let dw = 9, dh = 9;
+    for (let r = rr - 2; r <= rr + 2; r++) for (let c = cc - 2; c <= cc + 2; c++) {
+      const ch = at(c, r);
+      if (ch === WALL || (ch === GATE && !open)) dw = Math.min(dw, Math.hypot(Math.max(c - x, 0, x - c - 1), Math.max(r - y, 0, y - r - 1)));
+      else if (ch === HOLE) dh = Math.min(dh, Math.hypot(x - c - .5, y - r - .5) - HOLE_R);
+    }
+    cost[j * M + i] = dw < BALL_R + .02 || dh < .08 ? 0 : 1 + Math.max(0, .8 - dh) * 12 + Math.max(0, .75 - dw) * 1.5;
+  }
+  const id = (x, y) => {                       // 最靠近 (x,y) 又站得住的那一點
+    let best = -1, bd = 1;
+    for (let j = Math.floor((y - .6) * BQ); j <= (y + .6) * BQ; j++) for (let i = Math.floor((x - .6) * BQ); i <= (x + .6) * BQ; i++) {
+      if (i < 0 || j < 0 || i >= M || j >= M || !cost[j * M + i]) continue;
+      const d = ((i + .5) / BQ - x) ** 2 + ((j + .5) / BQ - y) ** 2;
+      if (d < bd) { bd = d; best = j * M + i; }
+    }
+    return best;
+  };
+  const ti = id(to.c + .5, to.r + .5), si = id(from.c + .5, from.r + .5);
+  if (ti < 0 || si < 0) return null;
+  const dist = new Float32Array(M * M).fill(1e9), prev = new Int32Array(M * M).fill(-1), jump = new Uint8Array(M * M);
+  const heap = [[0, si]];
+  dist[si] = 0;
+  const push = e => { let i = heap.push(e) - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= e[0]) break; heap[i] = heap[p]; heap[i = p] = e; } };
+  const pop = () => {
+    const top = heap[0], e = heap.pop(), n = heap.length;
+    if (n) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= n) break; if (c + 1 < n && heap[c + 1][0] < heap[c][0]) c++; if (heap[c][0] >= e[0]) break; heap[i] = heap[c]; i = c; } heap[i] = e; }
+    return top;
+  };
+  const relax = (a, b, w, j) => { if (dist[a] + w < dist[b]) { dist[b] = dist[a] + w; prev[b] = a; jump[b] = j; push([dist[b], b]); } };
+  while (heap.length) {
+    const [d, k] = pop();
+    if (d > dist[k]) continue;
+    if (k === ti) break;
+    const i = k % M, j = (k / M) | 0, x = (i + .5) / BQ, y = (j + .5) / BQ;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const a = i + dx, b = j + dy;
+      if (a < 0 || b < 0 || a >= M || b >= M) continue;
+      const n = b * M + a;
+      if (!cost[n] || (dx && dy && (!cost[j * M + a] || !cost[b * M + i]))) continue;
+      relax(k, n, (dx && dy ? 1.414 : 1) * cost[n], 0);
+    }
+    P.ports.forEach(p => { if (p.to >= 0 && Math.hypot(x - p.c - .5, y - p.r - .5) < .3) { const n = id(P.ports[p.to].c + .5, P.ports[p.to].r + .5); if (n >= 0) relax(k, n, 2, 1); } });
+    const pad = PAD[at(Math.floor(x), Math.floor(y))];
+    if (pad) { const n = id(x + pad[0] * 2.9, y + pad[1] * 2.9); if (n >= 0) relax(k, n, 4, 2); }
+  }
+  if (prev[ti] < 0 && ti !== si) return null;
+  const out = [];
+  for (let k = ti; k >= 0; k = prev[k]) out.unshift({ x: (k % M + .5) / BQ, y: (((k / M) | 0) + .5) / BQ, how: jump[k], c: cost[k] });
+  return out;
+}
+function botPlan(rows) {
+  const P = parseLevel(rows);
+  if (P.start2) return null;
+  const a = P.sw && !gateOpen ? botPath(rows, P, P.start, P.sw, false) : null;
+  if (P.sw && !gateOpen && !a) return null;
+  const b = botPath(rows, P, a ? P.sw : P.start, P.goal, true);
+  return b && { pts: a || b, next: a ? b : null, i: 0 };
+}
+// 照著路走：看前面一小段決定要多快、往哪邊傾
+function botTilt(plan, b) {
+  if (plan.next && gateOpen) { plan.pts = plan.next; plan.next = null; plan.i = 0; }      // 門開了，換走後半段
+  const pts = plan.pts;
+  let best = plan.i, bd = 1e9;
+  for (let j = plan.i; j < Math.min(pts.length, plan.i + 14); j++) {
+    const d = (pts[j].x - b.x) ** 2 + (pts[j].y - b.y) ** 2;
+    if (d < bd) { bd = d; best = j; }
+  }
+  plan.i = best;
+  let t = best, run = 0;                                   // 目標點：路上往前 0.9 格
+  while (t + 1 < pts.length && run < .9) {
+    if (pts[t + 1].how === 1) break;                       // 傳送圈：先踩進去再說
+    run += Math.hypot(pts[t + 1].x - pts[t].x, pts[t + 1].y - pts[t].y); t++;
+  }
+  let dx = pts[t].x - b.x, dy = pts[t].y - b.y, d = Math.hypot(dx, dy) || 1;
+  dx /= d; dy /= d;
+  let v = 4, worst = 1, jump = -1;
+  for (let j = best; j < Math.min(pts.length, best + 10); j++) worst = Math.max(worst, pts[j].c);
+  for (let j = best + 1; j < Math.min(pts.length, best + 22); j++) if (pts[j].how === 2) { jump = j; break; }
+  v = Math.max(1.5, 4.2 - (worst - 1) * .34);
+  const q = Math.min(pts.length - 1, t + 5), ex = pts[q].x - pts[t].x, ey = pts[q].y - pts[t].y, el = Math.hypot(ex, ey);
+  if (el > .1 && pts[q].how !== 1) v *= .55 + .45 * Math.max(0, (ex * dx + ey * dy) / el);
+  if (jump >= 0) {                                         // 前面有跳板：對正了就全力衝
+    const p = pts[jump - 1], w = pts[jump], jl = Math.hypot(w.x - p.x, w.y - p.y) || 1, ux = (w.x - p.x) / jl, uy = (w.y - p.y) / jl;
+    const along = (p.x - b.x) * ux + (p.y - b.y) * uy, off = (p.x - b.x) * -uy + (p.y - b.y) * ux;
+    if (along > -.6 && along < 5.5 && Math.abs(off) < .5) { v = 8; dx = ux - uy * off * 1.2; dy = uy + ux * off * 1.2; }
+  }
+  const here = cellAt(b.x, b.y), fl = FLOW[here] || [0, 0], fr = FRICTION[here] === undefined ? .75 : FRICTION[here];
+  const ax = (dx * v - b.vx) * 6 + b.vx * fr - fl[0] * FLOW_ACCEL, ay = (dy * v - b.vy) * 6 + b.vy * fr - fl[1] * FLOW_ACCEL;
+  const k = 1 / (GRAVITY * (DRIVE[here] || 1)), m = Math.max(1, Math.hypot(ax, ay) * k);
+  return [ax * k / m, ay * k / m];
+}
+/* ══════════════ 聲音（Web Audio 合成，不用音檔） ══════════════
+   iOS 需要使用者手勢後才能啟動 AudioContext → 在按下按鈕時才 initAudio()。 */
+let actx = null, fxOut = null, musOut = null, noiseBuf = null, rollNode = null;
+function initAudio() {
+  if (sfxOn || musicOn) unmuteIOS();
+  if (actx) { if (actx.state === 'suspended' && actx.resume) actx.resume(); return; }
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) { actx = new AC(); wireAudio(actx); }
+  } catch (e) { actx = null; }
+}
+function wireAudio(a) {
+  const comp = a.createDynamicsCompressor();
+  comp.threshold.value = -14; comp.ratio.value = 5;
+  comp.connect(a.destination);
+  const line = v => { const g = a.createGain(); g.gain.value = v; g.connect(comp); return g; };
+  fxOut = line(2.6); musOut = line(.85);
+  noiseBuf = a.createBuffer(1, a.sampleRate * 2, a.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  // 球在滾的聲音：一段循環的雜音，大小和高低跟著速度走
+  const src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+  src.buffer = noiseBuf; src.loop = true;
+  f.type = 'bandpass'; f.frequency.value = 300; f.Q.value = .9;
+  g.gain.value = 0;
+  src.connect(f); f.connect(g); g.connect(fxOut);
+  src.start();
+  rollNode = { f, g };
+}
+/* iPhone 的網頁聲音預設跟著側邊靜音開關走（開著靜音就完全沒聲音）。把聲音模式設成「播放」才會照樣出聲：
+   iOS 17 起用 navigator.audioSession；沒有這個功能的舊版 iOS，改成循環播一段無聲音檔來切換（要在點擊裡才播得動）。
+   代價：手機上正在放的音樂會被暫停，所以音效關掉時不切換。 */
+let unmuteTag = null;
+function unmuteIOS() {
+  try { if (navigator.audioSession) { navigator.audioSession.type = 'playback'; return; } } catch (e) {}
+  if (!unmuteTag) {
+    const ios = /iP(hone|od|ad)/.test(navigator.platform || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (!ios || typeof Audio === 'undefined') return;
+    const n = 4000, v = new DataView(new ArrayBuffer(44 + n)), w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true);
+    for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+    unmuteTag = new Audio(URL.createObjectURL(new Blob([v], { type: 'audio/wav' })));
+    unmuteTag.loop = true;
+    unmuteTag.setAttribute('x-webkit-airplay', 'deny');
+  }
+  if (unmuteTag.paused) unmuteTag.play().catch(() => {});
+}
+// 一個音。o：at 幾秒後、to 滑到哪、lp 悶一點、bus 走哪條線
+function tone(freq, dur, type, vol, sweepTo, o) {
+  o = o || {};
+  if (!actx || !fxOut || actx.state === 'suspended' || (!o.bus && !sfxOn)) return;
+  try {
+    const t = (o.time || actx.currentTime) + (o.at || 0), osc = actx.createOscillator(), g = actx.createGain();
+    osc.type = type || 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+    if (sweepTo) osc.frequency.exponentialRampToValueAtTime(Math.max(30, sweepTo), t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + (o.atk || 0.005));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    let out = g;
+    if (o.lp) { const f = actx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = o.lp; g.connect(f); out = f; }
+    osc.connect(g); out.connect(o.bus || fxOut);
+    osc.start(t); osc.stop(t + dur + 0.03);
+  } catch (e) {}
+}
+function hiss(dur, f, vol, o) {
+  o = o || {};
+  if (!actx || !fxOut || actx.state === 'suspended' || !sfxOn) return;
+  try {
+    const t = actx.currentTime + (o.at || 0), s = actx.createBufferSource(), b = actx.createBiquadFilter(), g = actx.createGain();
+    s.buffer = noiseBuf;
+    b.type = o.type || 'bandpass'; b.Q.value = o.q || .8;
+    b.frequency.setValueAtTime(f, t);
+    if (o.to) b.frequency.exponentialRampToValueAtTime(o.to, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + (o.atk || .004));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(b); b.connect(g); g.connect(fxOut);
+    s.start(t, Math.random()); s.stop(t + dur + .03);
+  } catch (e) {}
+}
+// 滾動聲：木板悶悶的、冰上又細又亮、沙上沙沙的
+function rollSound() {
+  if (!rollNode || !actx) return;
+  let v = 0;
+  if (sfxOn && state === 'playing' && mode !== 'show') for (const b of balls) if (!b.done && b.air <= 0) v = Math.max(v, Math.hypot(b.vx, b.vy));
+  const ice = terrainNow === '~', sand = terrainNow === ':', t = actx.currentTime;
+  rollNode.g.gain.setTargetAtTime(v < .15 ? 0 : Math.min(.11, (sand ? .03 : 0) + v * (ice ? .006 : sand ? .04 : .012)), t, .04);
+  rollNode.f.frequency.setTargetAtTime(ice ? 2600 + v * 130 : sand ? 1500 : 190 + v * 62, t, .05);
+}
+function sfxWall(impact) {
+  const now = (actx && actx.currentTime) || 0;
+  if (now - lastWallSfx < 0.05) return;      // 節流：沿牆滑不要變成連續噪音
+  lastWallSfx = now;
+  const v = Math.min(1, .12 + impact * .07);
+  hiss(.05, 1300 + impact * 60, .6 * v, { q: 1.2 });       // 木頭「扣」的一聲
+  tone(150 + impact * 5, .09, 'sine', .55 * v, 85);
+}
+function sfxFall() { tone(520, .4, 'sine', .15, 70); hiss(.18, 300, .24, { at: .34, type: 'lowpass' }); tone(70, .2, 'sine', .26, 45, { at: .36 }); }
+// 踏上／離開地形時出聲。地形換了玩家要**立刻知道**，否則「剎不住」會被當成 bug 而非設計。
+function sfxTerrain(ch) {
+  if (mode === 'show') return;
+  if (ch === '~') { tone(1180, .12, 'sine', .07, 1760); hiss(.12, 5200, .05, { type: 'highpass' }); }   // 冰：清脆上揚
+  else if (ch === ':') hiss(.16, 900, .22, { type: 'lowpass', to: 300 });                              // 沙：低沉悶響
+  else if (ch === '>') { tone(260, .25, 'triangle', .08, 180); hiss(.25, 700, .06, { to: 1500 }); }     // 逆流：像被往回拉
+  else tone(520, .05, 'sine', .035);                                                                   // 回到一般地面
+}
+// 踩到開關：門通常在畫面另一頭，沒有聲音＋畫面提示，玩家不會知道剛剛發生了什麼事
+function sfxSwitch() { hiss(.05, 2200, .4); tone(700, .12, 'triangle', .16, 0, { at: .02 }); tone(1050, .22, 'triangle', .16, 0, { at: .12 }); hiss(.4, 500, .16, { at: .16, to: 1400 }); }
+// 馬林巴：主音＋高八度多一點的泛音
+function bell(f, at, vol, dur) { tone(f, dur || .6, 'sine', vol, 0, { at }); tone(f * 3.98, .12, 'sine', vol * .3, 0, { at }); }
+function sfxClear() { [523, 659, 784, 1047].forEach((f, i) => bell(f, i * .1, .13, .7)); tone(262, .9, 'triangle', .06, 0, { at: .3 }); }
+function sfxHalf() { bell(659, 0, .13); bell(880, .1, .13); }
+function sfxPort() { tone(320, .28, 'sine', .16, 1250); tone(480, .3, 'triangle', .07, 1900, { at: .03 }); hiss(.3, 900, .1, { to: 4200 }); }
+function sfxJump() { tone(240, .34, 'triangle', .2, 760); hiss(.4, 700, .12, { to: 2600 }); }
+function sfxLand() { tone(120, .12, 'sine', .4, 62); hiss(.09, 600, .3, { type: 'lowpass' }); }
+function sfxLamp() { bell(880, 0, .1, .9); bell(1320, .12, .09, 1.1); }
+function sfxNear() { tone(1500, .09, 'sine', .11, 1900); }
+function sfxStar(i) { bell([659, 784, 1047][i] || 1047, 0, .2, .8); }
+function sfxTap() { hiss(.03, 2400, .22); tone(620, .05, 'sine', .1); }
+function sfxDrop() { tone(700, .7, 'sine', .14, 110); hiss(.7, 2400, .12, { to: 260 }); }
+function buzz(ms) { try { if (sfxOn && navigator.vibrate) navigator.vibrate(ms); } catch (e) {} }
+
+/* 背景音樂：現場編的拇指琴，五聲音階慢慢散步，每章換一個調。要的是「屏住呼吸慢慢挪」的那種安靜。 */
+const music = {
+  next: 0, step: 0, note: 4,
+  tick() {
+    if (!musicOn || !actx || !musOut || actx.state !== 'running') return;
+    const now = actx.currentTime;
+    if (this.next < now - .5) this.next = now + .1;
+    while (this.next < now + .2) { this.play(this.next); this.next += .42; this.step++; }
+  },
+  play(t) {
+    const k = THEMES.indexOf(theme), root = 196 * Math.pow(2, [0, 5, 2, 7, -2, 3, 9, 4, -3, 5][Math.max(0, k)] / 12) * (k === 8 ? .5 : 1);
+    const sc = [8, 2, 9].includes(k) ? [0, 3, 5, 7, 10] : [0, 2, 4, 7, 9], f = n => root * Math.pow(2, (sc[((n % 5) + 5) % 5] + 12 * Math.floor(n / 5)) / 12);
+    const s = this.step % 16;
+    if (s % 8 === 0) { const b = [0, -2, 1, -1][(this.step >> 3) % 4]; tone(f(b) / 2, 3.2, 'triangle', .07, 0, { time: t, bus: musOut, atk: .5, lp: 700 }); tone(f(b + 2) / 2, 3.2, 'triangle', .045, 0, { time: t, bus: musOut, atk: .7, lp: 700 }); }
+    if (Math.random() < (s % 4 === 0 ? .85 : s % 2 === 0 ? .5 : .22)) {
+      this.note = Math.max(1, Math.min(11, this.note + pickOf(Math.random, [-2, -1, -1, 1, 1, 2, 3])));
+      const v = .1 + Math.random() * .05, p = f(this.note);
+      tone(p, 1.3, 'sine', v, 0, { time: t, bus: musOut }); tone(p * 2.98, .1, 'sine', v * .35, 0, { time: t, bus: musOut });
+      tone(p, 1.1, 'sine', v * .3, 0, { time: t + .36, bus: musOut });      // 一點點回音
+    }
+  },
+};
 /* ══════════════ 畫面 ══════════════ */
 const cv = document.getElementById('cv');
 const ctx = cv ? cv.getContext('2d') : null;
-let W = 800, H = 600, board = 400, ox = 0, oy = 0, cellPx = 26;
+let W = 800, H = 600, board = 400, ox = 0, oy = 0, cellPx = 21, DPR = 1, MG = 0, wide = false;
 let safeT = 0, safeB = 0;     // 瀏海／Home indicator 讓出來的高度
-let hudTop = 0;               // HUD 那一列的中心 y
+let clock = 0;                // 畫面自己的時間（秒），一直走
+let theme = THEMES[0];
+let baseCv = null, trailCv = null;   // 不會動的盤面、球走過的痕跡：各存一張，每幀只要貼上去
+let parts = [], pops = [];           // 碎片、飄起來的字
+const FONT = '-apple-system,BlinkMacSystemFont,system-ui,"Noto Sans TC","PingFang TC",sans-serif';
+const TAU = Math.PI * 2;
+
+const frac = v => v - Math.floor(v);
+const hash = (c, r, k) => frac(Math.sin(c * 127.1 + r * 311.7 + k * 74.7) * 43758.5453);   // 固定的亂數：同一格永遠一樣，不會閃
+function mkCanvas(w, h) {
+  const c = document.createElement ? document.createElement('canvas') : null;
+  if (!c || !c.getContext) return null;
+  c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
+  return c;
+}
+const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+const mix = (a, b, t) => { const p = rgb(a), q = rgb(b); return '#' + p.map((v, i) => Math.round(v + (q[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
 
 /* 安全區高度沒有辦法直接從 JS 讀 env()。
-   放一個看不見的探針元素、用 CSS 把 env() 寫進它的 padding，再量它的實際高度。
+   放看不見的探針元素、用 CSS 把 env() 寫進它的高度，再量它。
    ⚠ 少了這段，iPhone 在 PWA 全螢幕模式下的 HUD 會直接被瀏海／動態島吃掉。 */
 function readSafeInsets() {
   const t = document.getElementById('sa-t'), b = document.getElementById('sa-b');
   safeT = (t && t.offsetHeight) || 0;
   safeB = (b && b.offsetHeight) || 0;
 }
-
+function setVar(k, v) {
+  const s = document.documentElement && document.documentElement.style;
+  if (s && s.setProperty) s.setProperty(k, v);
+}
 function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
   W = window.innerWidth || 800;
   H = window.innerHeight || 600;
-  if (cv) {
-    cv.width = Math.floor(W * dpr);
-    cv.height = Math.floor(H * dpr);
-    cv.style.width = W + 'px';
-    cv.style.height = H + 'px';
-    if (ctx && ctx.setTransform) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  }
+  DPR = Math.min(window.devicePixelRatio || 1, 3);
   readSafeInsets();
-  const pad = 12;
-  hudTop = safeT + 26;
-  const hud = safeT + 56, bottom = safeB + 52;
-  board = Math.max(120, Math.min(W - pad * 2, H - hud - bottom - pad * 2));
-  ox = Math.round((W - board) / 2);
-  // 重心偏上：手機直式時剩餘空間 1/3 給上方、2/3 留給下方持機的手，免得拇指擋住盤面
-  oy = Math.round(hud + Math.max(pad, (H - hud - bottom - board) * 0.34));
+  wide = W > H * 1.15;
+  if (wide) {                        // 橫的：盤面在中間偏左，資訊放左右兩邊
+    board = Math.max(120, Math.min(H - safeT - safeB - 20, W - 340));
+    ox = Math.round(Math.max(130, Math.min((W - board) / 2, W - board - 310)));
+    oy = Math.round(safeT + (H - safeT - safeB - board) / 2);
+  } else {                           // 直的：盤面在上面，下面留給說明和水平儀（也是持機的手會擋到的地方）
+    const top = safeT + 56, below = safeB + 200;
+    board = Math.max(120, Math.min(W - 20, H - top - below));
+    ox = Math.round((W - board) / 2);
+    oy = Math.round(top + Math.max(0, (H - top - below - board) * 0.28));
+  }
   cellPx = board / N;
+  MG = Math.ceil(cellPx * 1.5);      // 畫布比盤面大一圈，彈跳和碎片才不會被切掉
+  if (cv) {
+    const S = board + MG * 2;
+    cv.width = Math.round(S * DPR); cv.height = Math.round(S * DPR);
+    cv.style.width = cv.style.height = S + 'px';
+    cv.style.left = (ox - MG) + 'px'; cv.style.top = (oy - MG) + 'px';
+  }
+  setVar('--ox', ox + 'px'); setVar('--oy', oy + 'px'); setVar('--bs', board + 'px');
+  if (document.body && document.body.classList) document.body.classList[wide ? 'add' : 'remove']('wide');
+  if (grid) paintBase();
   layoutHud();
 }
+// 換盤面、換配色
+function setTheme(T) {
+  theme = T;
+  setVar('--bg', T.bg); setVar('--surface', T.bulk); setVar('--surface-2', mix(T.bulk, T.wall, .35));
+  setVar('--line', mix(T.bulk, T.wall, .6)); setVar('--wall', T.wall); setVar('--floor', T.floor);
+  const m = document.getElementById('tc');
+  if (m && m.setAttribute) m.setAttribute('content', T.bg);
+}
+function onBoard() {
+  const k = mode === 'deep' ? (dark ? 8 : [0, 3, 1, 2, 8, 6, 4, 7, 5, 9][(deep.floor - 1) % 10]) : mode === 'daily' ? [8, 0, 1, 2, 3, 6, 7][new Date().getDay()] : chapterOf(level);
+  setTheme(THEMES[k]);
+  parts = []; pops = [];
+  paintBase();
+  onHud();
+}
+
+/* ── 形狀：把一群格子的外框描出來，轉角畫圓 ── */
+function outline(inside) {
+  const next = new Map(), K = N + 1;
+  const add = (x0, y0, x1, y1) => { const k = y0 * K + x0; if (!next.has(k)) next.set(k, []); next.get(k).push([x1, y1]); };
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+    if (!inside(c, r)) continue;
+    if (!inside(c, r - 1)) add(c, r, c + 1, r);
+    if (!inside(c + 1, r)) add(c + 1, r, c + 1, r + 1);
+    if (!inside(c, r + 1)) add(c + 1, r + 1, c, r + 1);
+    if (!inside(c - 1, r)) add(c, r + 1, c, r);
+  }
+  const loops = [];
+  for (const [k0, list] of next) {
+    while (list.length) {
+      const sx = k0 % K, sy = (k0 / K) | 0, pts = [[sx, sy]];
+      let [x, y] = list.pop(), dx = x - sx, dy = y - sy;
+      while (x !== sx || y !== sy) {
+        pts.push([x, y]);
+        const out = next.get(y * K + x);
+        if (!out || !out.length) break;
+        let i = out.findIndex(([a, b]) => a - x === -dy && b - y === dx);      // 斜角相碰的兩格：一律右轉，才不會黏在一起
+        if (i < 0) i = 0;
+        const [a, b] = out.splice(i, 1)[0];
+        dx = a - x; dy = b - y; x = a; y = b;
+      }
+      // 把同一直線上的點收掉
+      loops.push(pts.filter(([px, py], i) => {
+        const [ax, ay] = pts[(i + pts.length - 1) % pts.length], [bx, by] = pts[(i + 1) % pts.length];
+        return (px - ax) * (by - py) !== (py - ay) * (bx - px);
+      }));
+    }
+  }
+  return loops;
+}
+function traceLoops(g, loops, px, rIn, rOut) {
+  for (const pts of loops) {
+    const n = pts.length;
+    if (n < 3) continue;
+    const mid = (a, b) => [(a[0] + b[0]) / 2 * px, (a[1] + b[1]) / 2 * px];
+    const m0 = mid(pts[n - 1], pts[0]);
+    g.moveTo(m0[0], m0[1]);
+    for (let i = 0; i < n; i++) {
+      const a = pts[(i + n - 1) % n], p = pts[i], b = pts[(i + 1) % n], m = mid(p, b);
+      const turn = (p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0]);
+      const l = Math.min(Math.hypot(p[0] - a[0], p[1] - a[1]), Math.hypot(b[0] - p[0], b[1] - p[1])) / 2;
+      g.arcTo(p[0] * px, p[1] * px, m[0], m[1], Math.min(turn > 0 ? rIn : rOut, l) * px);
+      g.lineTo(m[0], m[1]);
+    }
+    g.closePath();
+  }
+}
+function roundBox(g, x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+const disc = (g, x, y, r) => { g.beginPath(); g.arc(x, y, Math.max(0, r), 0, TAU); };
+
+// 實心區的花紋：每章一種，很淡
+function deco(g, kind, x, y, s) {
+  g.beginPath();
+  if (kind === 'dot') { g.arc(x, y, s * .3, 0, TAU); g.fill(); return; }
+  if (kind === 'ring') { g.arc(x, y, s * .55, 0, TAU); g.stroke(); return; }
+  if (kind === 'twin') { g.arc(x - s * .4, y, s * .34, 0, TAU); g.fill(); g.beginPath(); g.arc(x + s * .5, y, s * .34, 0, TAU); g.stroke(); return; }
+  if (kind === 'moon') { g.arc(x, y, s * .6, .6, 4.1); g.stroke(); return; }
+  if (kind === 'snow') for (let k = 0; k < 3; k++) { const a = k * Math.PI / 3 + .26, cx = Math.cos(a) * s * .75, cy = Math.sin(a) * s * .75; g.moveTo(x - cx, y - cy); g.lineTo(x + cx, y + cy); }
+  if (kind === 'wave') { g.moveTo(x - s, y); g.quadraticCurveTo(x - s * .5, y - s * .7, x, y); g.quadraticCurveTo(x + s * .5, y + s * .7, x + s, y); }
+  if (kind === 'chev') { g.moveTo(x - s * .5, y + s * .3); g.lineTo(x, y - s * .3); g.lineTo(x + s * .5, y + s * .3); }
+  if (kind === 'arrow') { g.moveTo(x - s * .6, y); g.lineTo(x + s * .6, y); g.moveTo(x + s * .1, y - s * .45); g.lineTo(x + s * .6, y); g.lineTo(x + s * .1, y + s * .45); }
+  if (kind === 'tri') { g.moveTo(x, y - s * .55); g.lineTo(x + s * .55, y + s * .4); g.lineTo(x - s * .55, y + s * .4); g.closePath(); }
+  if (kind === 'key') { g.arc(x - s * .35, y, s * .3, 0, TAU); g.moveTo(x - s * .05, y); g.lineTo(x + s * .7, y); g.moveTo(x + s * .45, y); g.lineTo(x + s * .45, y + s * .3); }
+  g.stroke();
+}
+// 這一格底下是什麼地形（洞、燈、圈圈放在冰上時，冰要鋪到它下面，不然會缺一塊）
+function groundAt(rows, c, r) {
+  const at = (x, y) => (rows[y] && rows[y][x]) || WALL, ch = at(c, r);
+  const kind = h => (h === ICE || h === SAND ? h : FLOW[h] ? '>' : '');
+  if (kind(ch) || ch === WALL || ch === OPEN) return kind(ch);
+  const n = {};
+  for (const [dx, dy] of GD) { const k = kind(at(c + dx, r + dy)); if (k) n[k] = (n[k] || 0) + 1; }
+  let best = '', bn = 0, open = 0;
+  for (const k in n) if (n[k] > bn) { bn = n[k]; best = k; }
+  for (const [dx, dy] of GD) if (at(c + dx, r + dy) === OPEN) open++;
+  return bn > open ? best : '';
+}
+
+// 一整盤不會動的部分。px＝一格幾像素；選關的縮圖也用這個畫（px 很小，細節就省掉）
+function paintBoard(g, rows, px, T) {
+  const at = (c, r) => (rows[r] && rows[r][c]) || WALL, tiny = px < 7;
+  g.fillStyle = T.bulk;
+  roundBox(g, 0, 0, N * px, N * px, px * .9); g.fill();
+  if (!tiny) {
+    g.strokeStyle = g.fillStyle = mix(T.bulk, T.wall, .3); g.lineWidth = Math.max(1, px * .07); g.lineCap = 'round'; g.lineJoin = 'round';
+    for (let r = 1; r < N - 1; r++) for (let c = 1 + r % 2; c < N - 1; c += 2) {
+      let solid = true;
+      for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) if (at(c + x, r + y) !== WALL) solid = false;
+      if (solid) deco(g, T.deco, (c + .5) * px, (r + .5) * px, px * .42);
+    }
+  }
+  const floor = outline((c, r) => at(c, r) !== WALL);
+  g.beginPath(); traceLoops(g, floor, px, .44, .24);
+  g.lineJoin = 'round'; g.strokeStyle = T.wall; g.lineWidth = px * .86; g.stroke();
+  g.fillStyle = T.floor; g.fill('evenodd');
+
+  g.save();
+  g.clip('evenodd');
+  const area = (kind, col) => {
+    const L = outline((c, r) => groundAt(rows, c, r) === kind);
+    if (!L.length) return;
+    g.beginPath(); traceLoops(g, L, px, .5, .3); g.fillStyle = col; g.fill('evenodd');
+  };
+  area(ICE, TERRAIN.ice); area(SAND, TERRAIN.sand); area('>', TERRAIN.flow);
+  if (!tiny) for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+    const k = groundAt(rows, c, r);
+    if (k === SAND) {                        // 沙：一粒一粒
+      g.fillStyle = TERRAIN.sandDot;
+      for (let i = 0; i < 4; i++) { disc(g, (c + .12 + hash(c, r, i) * .76) * px, (r + .12 + hash(r, c, i + 9) * .76) * px, px * (.035 + hash(c, r, i + 20) * .035)); g.fill(); }
+    } else if (k === ICE && hash(c, r, 3) < .5) {   // 冰：一道一道反光
+      const x = (c + .25 + hash(c, r, 4) * .3) * px, y = (r + .7) * px;
+      g.strokeStyle = TERRAIN.iceHi; g.lineCap = 'round'; g.lineWidth = px * .07;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + px * .34, y - px * .34);
+      g.moveTo(x + px * .22, y); g.lineTo(x + px * .4, y - px * .18); g.stroke();
+    }
+  }
+  g.restore();
+
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+    const ch = at(c, r), x = (c + .5) * px, y = (r + .5) * px;
+    if (ch === HOLE) {
+      if (!tiny) { disc(g, x, y, px * .57); g.fillStyle = TERRAIN.rim; g.fill(); }
+      disc(g, x, y, px * HOLE_R); g.fillStyle = TERRAIN.hole; g.fill();
+    } else if (ch === GOAL) {
+      disc(g, x, y, px * (tiny ? .95 : .62)); g.fillStyle = C.goal; g.fill();
+      if (!tiny) { disc(g, x, y, px * .48); g.fillStyle = TERRAIN.hole; g.fill(); }
+    } else if ((ch === START || ch === START2)) {
+      if (tiny) { disc(g, x, y, px * .8); g.fillStyle = mix(T.floor, T.wall, .75); g.fill(); }
+      else { disc(g, x, y, px * .58); g.strokeStyle = mix(T.floor, T.wall, .45); g.lineWidth = px * .07; g.setLineDash([px * .16, px * .205]); g.stroke(); g.setLineDash([]); }
+    } else if (isPortal(ch) && tiny) { disc(g, x, y, px * .95); g.fillStyle = PORT_COL[ch] || PORT_COL[1]; g.fill(); }
+    else if (PAD[ch]) { g.fillStyle = TERRAIN.pad; roundBox(g, x - px * .46, y - px * .46, px * .92, px * .92, px * .2); g.fill(); }
+    else if (ch === GATE && tiny) { g.fillStyle = C.gate; g.fillRect(x - px / 2, y - px / 2, px, px); }
+    else if (ch === SWITCH && tiny) { g.fillStyle = C.gate; disc(g, x, y, px * .7); g.fill(); }
+  }
+}
+function paintBase() {
+  const S = board + MG * 2;
+  baseCv = mkCanvas(S * DPR, S * DPR); trailCv = mkCanvas(board * DPR, board * DPR);
+  if (!baseCv) return;
+  const g = baseCv.getContext('2d');
+  g.scale(DPR, DPR); g.translate(MG, MG);
+  paintBoard(g, grid, cellPx, theme);
+  if (trailCv) trailCv.getContext('2d').scale(DPR, DPR);
+}
+
+/* ══════════════ 球 ══════════════
+   每一顆球都是真的球面：球面上每一點的顏色由 (x,y,z) 決定，轉動矩陣把它轉到畫面上，所以看得出在滾。
+   上色只有三階（亮、中、暗）加一個高光點，跟盤面一樣是平面風。 */
+const lon = (x, z) => Math.atan2(z, x) / TAU + .5;
+const bump = (x, y, z) => Math.sin(x * 5.1 + 1.3) + Math.sin(y * 4.3 + z * 3.1) + Math.sin(z * 5.7 - x * 2.2) + Math.sin(y * 7.9 + x * 6.3) * .5;
+const SKINS = [
+  { id: 'gold', name: '金珠', need: 0, f: (x, y, z) => Math.abs(y) < .1 ? 0xb9761a : Math.abs(Math.abs(y) - .62) < .05 ? 0xd08a22 : 0xf0ac2b },
+  { id: 'ball', name: '籃球', need: 8, f: (x, y, z) => Math.abs(x) < .055 || Math.abs(y) < .055 || Math.abs(Math.hypot(x - .95, z * .55) - .62) < .05 || Math.abs(Math.hypot(x + .95, z * .55) - .62) < .05 ? 0x2b160c : 0xe67a2e },
+  { id: 'melon', name: '西瓜', need: 18, f: (x, y, z) => { const w = Math.sin(lon(x, z) * TAU * 7 + Math.sin(y * 9) * .55); return Math.abs(y) > .94 ? 0x3c5a23 : w > .45 ? 0x1f5d2c : w > .25 ? 0x2f7a3a : 0x63b84f; } },
+  { id: 'eye', name: '眼珠', need: 30, f: (x, y, z) => z > .93 ? 0x15110f : z > .72 ? (z > .9 ? 0x1c5b8f : 0x3a9bd6) : z > .69 ? 0x1b4c74 : z < -.2 && bump(x * 2, y * 2, z * 3) > 1.75 ? 0xd98a86 : 0xf7f3ec },
+  { id: 'eight', name: '8 號球', need: 42, f: (x, y, z) => { if (z < .62) return 0x1c1c20; const a = Math.hypot(x, y + .17), b = Math.hypot(x, y - .2); return (a < .22 && a > .1) || (b < .26 && b > .12) ? 0x1c1c20 : Math.hypot(x, y) < .7 ? 0xf6f2e8 : 0x1c1c20; } },
+  { id: 'yarn', name: '毛線球', need: 54, f: (x, y, z) => { const k = y > .35 ? x * 1.1 + z * .5 : y < -.35 ? z * 1.1 - x * .5 : y + x * .35; return Math.sin(k * 26) > .35 ? 0x9c2f45 : Math.sin(k * 26) > -.5 ? 0xd9536b : 0xe87a8c; } },
+  { id: 'earth', name: '地球', need: 68, f: (x, y, z) => Math.abs(y) > .9 ? 0xf2f6f8 : bump(x, y, z) > .75 ? (Math.abs(y) < .3 ? 0x7ea34b : 0x4d9a55) : 0x2f7fc1 },
+  { id: 'orange', name: '柳橙', need: 82, f: (x, y, z) => y < -.955 ? 0x4c7a2e : bump(x * 4.1, y * 4.1, z * 4.1) > 1.9 ? 0xd97a17 : 0xf59b23 },
+  { id: 'base', name: '棒球', need: 96, f: (x, y, z) => { const s = .62 * Math.sin(2 * Math.atan2(z, x)), d = Math.abs(y - s); return d < .035 ? 0xc33a32 : d < .13 && Math.sin(Math.atan2(z, x) * 44) > .55 ? 0xd2524a : 0xf6f1e4; } },
+  { id: 'moon', name: '月亮', need: 110, f: (x, y, z) => { const q = [[.5, .4, .75, .26], [-.6, .2, .77, .2], [.1, -.7, .7, .3], [-.3, .75, -.6, .28], [.8, -.3, -.5, .24], [-.75, -.45, -.45, .2], [0, .1, -1, .33]]; for (const [a, b, c, r] of q) { const d = Math.hypot(x - a, y - b, z - c); if (d < r) return d > r * .78 ? 0xe6e2d8 : 0xa9a498; } return 0xcfcabd; } },
+  { id: 'lava', name: '岩漿', need: 126, f: (x, y, z) => { const v = Math.abs(bump(x * 1.5, y * 1.5, z * 1.5)); return v < .16 ? 0xffd35a : v < .34 ? 0xf2702a : 0x2c1d1a; } },
+  { id: 'night', name: '星空', need: 140, f: (x, y, z) => { const a = Math.round(x * 5.5), b = Math.round(y * 5.5), c = Math.round(z * 5.5), d = Math.hypot(x - a / 5.5, y - b / 5.5, z - c / 5.5); return hash(a + c * 3, b, 5) > .72 && d < .06 ? 0xfff3c4 : y * .5 + Math.sin(x * 3) * .12 > .12 ? 0x2b2a6b : y > -.35 ? 0x1b1c4f : 0x3a2a6e; } },
+  { id: 'abyss', name: '深淵', deep: 10, f: (x, y, z) => { const a = Math.atan2(y, x) + z * 5; return z > .86 ? 0x0a0a10 : Math.sin(a * 3) > .55 ? 0x7c5cff : Math.sin(a * 3) > .2 ? 0x33286e : 0x14121f; } },
+  { id: 'sun', name: '太陽', streak: 7, f: (x, y, z) => bump(x * 1.7, y * 1.7, z * 1.7) > 1.2 ? 0xfff1a8 : bump(x * 1.7, y * 1.7, z * 1.7) < -1.5 ? 0xef7d1a : 0xffc233 },
+];
+const SILVER = { id: 'silver', f: (x, y, z) => Math.abs(y) < .1 ? 0x2f6f8f : Math.abs(Math.abs(y) - .62) < .05 ? 0x7fb4c9 : 0xc4dde6 };   // 雙球關的第二顆
+const skinOpen = s => s.need !== undefined ? totalStars() >= s.need : s.deep ? deepBest >= s.deep : (daily.streak || 0) >= s.streak || lsGet('maze_sun', '') === '1';
+const skinNow = () => { const s = SKINS.find(q => q.id === skinId); return s && skinOpen(s) ? s : SKINS[0]; };
+const skinWhy = s => s.need !== undefined ? '★ ' + s.need : s.deep ? '無底洞 B' + s.deep : '每日連續 ' + s.streak + ' 天';
+
+const BS = 72;
+let ballCv = null, ballImg = null;
+// 把球畫成一張 BS×BS 的小圖，m＝轉動矩陣
+function ballSprite(skin, m) {
+  if (!ballCv) { ballCv = mkCanvas(BS, BS); if (!ballCv) return null; const g = ballCv.getContext('2d'); ballImg = g.createImageData ? g.createImageData(BS, BS) : null; }
+  if (!ballImg || !ballImg.data) return null;
+  const D = ballImg.data, R = BS / 2 - 1, f = skin.f;
+  for (let j = 0, k = 0; j < BS; j++) for (let i = 0; i < BS; i++, k += 4) {
+    const x = (i + .5 - BS / 2) / R, y = (j + .5 - BS / 2) / R, r2 = x * x + y * y;
+    if (r2 > 1.06) { D[k + 3] = 0; continue; }
+    const z = Math.sqrt(Math.max(0, 1 - r2)), rr = Math.sqrt(r2);
+    const c = f(m[0] * x + m[3] * y + m[6] * z, m[1] * x + m[4] * y + m[7] * z, m[2] * x + m[5] * y + m[8] * z);
+    const l = -x * .5 - y * .62 + z * .6;
+    let s = l > .28 ? 1.06 : l > -.22 ? .92 : .74;
+    if (rr > .9) s *= .62;                                         // 描一圈深色，放在什麼地形上都看得清楚
+    const hx = x + .36, hy = y + .42, hi = hx * hx + hy * hy * 1.2 < .03 ? .75 : 0;
+    for (let q = 0; q < 3; q++) { const v = Math.min(255, ((c >> (16 - q * 8)) & 255) * s); D[k + q] = v + (255 - v) * hi; }
+    D[k + 3] = rr < .97 ? 255 : Math.max(0, Math.min(255, (1.01 - rr) / .04 * 255));
+  }
+  ballCv.getContext('2d').putImageData(ballImg, 0, 0);
+  return ballCv;
+}
+function drawBallAt(g, b, x, y, r) {
+  const s = ballSprite(b.skin || (b === balls[1] ? SILVER : skinNow()), b.rot);
+  if (s) g.drawImage(s, x - r * BS / (BS - 2), y - r * BS / (BS - 2), r * 2 * BS / (BS - 2), r * 2 * BS / (BS - 2));
+  else { disc(g, x, y, r); g.fillStyle = C.ball; g.fill(); disc(g, x - r * .3, y - r * .3, r * .26); g.fillStyle = C.ballHi; g.fill(); }
+}
+
+/* ══════════════ 每一幀 ══════════════ */
+function star5(g, x, y, r, rot) {
+  g.beginPath();
+  for (let i = 0; i < 10; i++) { const a = rot + i * Math.PI / 5 - Math.PI / 2, q = i % 2 ? r * .45 : r; g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); }
+  g.closePath();
+}
+function chevron(g, x, y, d, s) {
+  g.beginPath();
+  g.moveTo(x - d[0] * s * .6 - d[1] * s, y - d[1] * s * .6 + d[0] * s);
+  g.lineTo(x + d[0] * s * .7, y + d[1] * s * .7);
+  g.lineTo(x - d[0] * s * .6 + d[1] * s, y - d[1] * s * .6 - d[0] * s);
+}
+function burst(x, y, n, cols, o) {
+  o = o || {};
+  for (let i = 0; i < n && parts.length < 160; i++) {
+    const a = (o.a === undefined ? Math.random() * TAU : o.a + (Math.random() - .5) * (o.da || 1)), v = (o.v || 4) * (.35 + Math.random() * .8);
+    parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: (o.life || .5) * (.7 + Math.random() * .6), r: (o.r || .1) * (.6 + Math.random() * .8), col: pickOf(Math.random, cols), g: o.g || 0, sq: o.sq });
+  }
+}
+function pop(x, y, text, col) { pops.push({ x, y, text, col: col || theme.wall, t: 0 }); if (pops.length > 4) pops.shift(); }
+
+function animate(dt) {
+  clock += dt;
+  for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 1 - dt * 3; p.vy = p.vy * (1 - dt * 3) + p.g * dt; }
+  parts = parts.filter(p => p.t < p.life);
+  for (const p of pops) p.t += dt;
+  pops = pops.filter(p => p.t < 1.1);
+  // 球走過的痕跡
+  if (state === 'playing') for (const b of balls) {
+    if (b.done || b.air > 0) { b.px = undefined; continue; }
+    const run = b.run, last = run[run.length - 1];
+    if (!last || Math.hypot(b.x - last.x, b.y - last.y) > .12) {
+      if (last && trailCv) {
+        const g = trailCv.getContext('2d');
+        g.strokeStyle = TERRAIN.track; g.lineWidth = cellPx * .2; g.lineCap = 'round';
+        g.beginPath(); g.moveTo(last.x * cellPx, last.y * cellPx); g.lineTo(b.x * cellPx, b.y * cellPx); g.stroke();
+      }
+      run.push({ x: b.x, y: b.y });
+      if (run.length > 4000) run.shift();
+    }
+  }
+  // 冰上的霧、沙上的沙：跟著速度噴一點
+  if (state === 'playing' && (mode !== 'show' || clock % .2 < dt)) for (const b of balls) {
+    if (b.done || b.air > 0) continue;
+    const v = Math.hypot(b.vx, b.vy), ch = groundAt(grid, Math.floor(b.x), Math.floor(b.y));
+    if (ch === SAND && v > .8 && Math.random() < dt * 22) burst(b.x, b.y + .2, 1, [TERRAIN.sandDot, TERRAIN.sand], { v: v * .8, life: .35, r: .07, a: Math.atan2(-b.vy, -b.vx), da: 1.6 });
+    else if (ch === ICE && v > 4 && Math.random() < dt * 30) burst(b.x, b.y, 1, ['#ffffff', '#dff3fb'], { v: 1.2, life: .4, r: .06, a: Math.atan2(-b.vy, -b.vx), da: 1 });
+  }
+}
+
+function draw() {
+  if (!ctx || !grid) return;
+  const px = cellPx, S = board + MG * 2, g = ctx;
+  // 盤面真的傾過去（CSS 的 3D），手機怎麼歪它就怎麼歪；掉洞時晃一下
+  if (cv.style) {
+    // 手機本身就在手上歪，畫面只跟一點點；用鍵盤或手指拖的時候，這是唯一看得出「盤子歪了」的地方
+    const q = shake > 0 ? shake * 14 : 0, k = state === 'paused' ? 0 : controlMode === 'tilt' && mode !== 'show' ? 3 : 7;
+    cv.style.transform = 'perspective(' + Math.round(board * 2.4) + 'px) translate(' + ((Math.random() - .5) * q).toFixed(1) + 'px,' + ((Math.random() - .5) * q).toFixed(1) + 'px) rotateX(' + (-tiltY * k).toFixed(2) + 'deg) rotateY(' + (tiltX * k).toFixed(2) + 'deg)' + zoomCss();
+  }
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  g.clearRect(0, 0, S, S);
+  if (baseCv) g.drawImage(baseCv, 0, 0, S, S);
+  g.translate(MG, MG);
+  if (trailCv) g.drawImage(trailCv, 0, 0, board, board);
+
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+    const ch = grid[r][c], x = (c + .5) * px, y = (r + .5) * px;
+    if (FLOW[ch]) {                         // 逆流：箭頭一直流，看得出往哪推
+      const d = FLOW[ch], p = frac(clock * 1.1 + (c * d[0] + r * d[1]) * .5 + 10), a = Math.sin(p * Math.PI);
+      g.globalAlpha = .25 + a * .75;
+      g.strokeStyle = TERRAIN.flowArw; g.lineWidth = Math.max(1.4, px * .11); g.lineCap = g.lineJoin = 'round';
+      chevron(g, x + d[0] * (p - .5) * px * .8, y + d[1] * (p - .5) * px * .8, d, px * .22); g.stroke();
+      g.globalAlpha = 1;
+    } else if (PAD[ch]) {                   // 跳板：夠快的時候箭頭變綠
+      const d = PAD[ch], on = balls.some(b => !b.done && b.vx * d[0] + b.vy * d[1] >= JUMP_MIN && Math.hypot(b.x - c - .5, b.y - r - .5) < 7);
+      const p = frac(clock * (on ? 3 : 1.4));
+      g.strokeStyle = on ? '#1f7a34' : TERRAIN.padHi; g.lineWidth = px * .13; g.lineCap = g.lineJoin = 'round';
+      for (const k of [-.18, .18]) { g.globalAlpha = .45 + .55 * Math.max(0, Math.sin((p - k) * TAU)); chevron(g, x + d[0] * k * px, y + d[1] * k * px, d, px * .24); g.stroke(); }
+      g.globalAlpha = 1;
+    } else if (ch === GATE) drawGate(g, c, r, px);
+    else if (ch === SWITCH) {
+      disc(g, x, y, px * .48); g.fillStyle = mix(C.gate, '#000000', .25); g.fill();
+      disc(g, x, y - (gateOpen ? 0 : px * .09), px * .4); g.fillStyle = gateOpen ? mix(C.gate, '#000000', .1) : C.gate; g.fill();
+      if (!gateOpen) { const k = frac(clock * .8); g.globalAlpha = 1 - k; disc(g, x, y, px * (.5 + k * .45)); g.strokeStyle = C.gate; g.lineWidth = px * .07; g.stroke(); g.globalAlpha = 1; }
+    }
+  }
+  if (state === 'ready') drawHints(g, px);
+  for (const p of ports) drawPort(g, p, px);
+  for (const L of lamps) {
+    const x = (L.c + .5) * px, y = (L.r + .5) * px, k = L.lit ? 1 : 0;
+    if (k) { g.strokeStyle = '#e8a417'; g.lineWidth = px * .08; g.lineCap = 'round'; for (let i = 0; i < 8; i++) { const a = i * TAU / 8 + clock * .4, q = .5 + Math.sin(clock * 3 + i) * .04; g.beginPath(); g.moveTo(x + Math.cos(a) * px * q, y + Math.sin(a) * px * q); g.lineTo(x + Math.cos(a) * px * (q + .16), y + Math.sin(a) * px * (q + .16)); g.stroke(); } }
+    disc(g, x, y, px * .36); g.fillStyle = mix(theme.floor, theme.wall, .75); g.fill();
+    disc(g, x, y, px * .26); g.fillStyle = k ? TERRAIN.lamp : mix(theme.floor, theme.wall, .4); g.fill();
+  }
+  for (const G of goals) drawGoal(g, G, px);
+
+  // 過關：把這一次走的路線畫成金線
+  if ((state === 'cleared' || (state === 'menu' && clearLine)) && mode !== 'show') {
+    const k = state === 'cleared' ? Math.min(1, anim / (CLEAR_TIME * .8)) : 1;
+    g.lineWidth = px * .2; g.lineCap = g.lineJoin = 'round';
+    balls.forEach((b, i) => {
+      g.strokeStyle = i ? '#4aa3c4' : C.goal;
+      g.beginPath();
+      const n = Math.ceil(b.run.length * k);
+      let pen = false;
+      for (let j = 0; j < n; j++) { const p = b.run[j]; if (!p) { pen = false; continue; } if (pen) g.lineTo(p.x * px, p.y * px); else g.moveTo(p.x * px, p.y * px); pen = true; }
+      g.stroke();
+    });
+  }
+
+  for (const b of balls) drawBall(g, b, px);
+  for (const p of parts) {
+    g.globalAlpha = Math.min(1, (1 - p.t / p.life) * 1.6); g.fillStyle = p.col;
+    if (p.sq) { g.save(); g.translate(p.x * px, p.y * px); g.rotate(p.t * 9 + p.r * 40); g.fillRect(-p.r * px, -p.r * px * .6, p.r * px * 2, p.r * px * 1.2); g.restore(); }
+    else { disc(g, p.x * px, p.y * px, p.r * px); g.fill(); }
+  }
+  g.globalAlpha = 1;
+  if (darkT > .01) drawDark(g, px);
+  for (const p of pops) {
+    const k = p.t / 1.1;
+    g.globalAlpha = k < .7 ? 1 : (1 - k) / .3;
+    g.font = '800 ' + Math.max(13, px * .8) + 'px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const x = Math.max(px * 2.2, Math.min(board - px * 2.2, p.x * px)), y = Math.max(px, p.y * px - px * (1 + k * .9));
+    g.lineJoin = 'round'; g.lineWidth = px * .3; g.strokeStyle = theme.bulk; g.strokeText(p.text, x, y);
+    g.fillStyle = '#ffffff'; g.fillText(p.text, x, y);
+  }
+  g.globalAlpha = 1;
+  if (flash > 0) { g.globalAlpha = flash * .5; g.fillStyle = '#fff4d0'; roundBox(g, 0, 0, board, board, px * .9); g.fill(); g.globalAlpha = 1; }
+}
+let zoomT = 0, zoomDir = 0;        // 無底洞換層：-1 往洞裡掉、1 從上面落下來
+function zoomCss() {
+  if (!zoomT) return '';
+  const k = zoomT * zoomT;
+  return zoomDir < 0 ? ' scale(' + (1 + k * 5).toFixed(3) + ')' : ' scale(' + (1 - k * .45).toFixed(3) + ')';
+}
+function drawGate(g, c, r, px) {
+  const k = 1 - gateT, up = cellCh(c, r - 1) === WALL, dn = cellCh(c, r + 1) === WALL, lf = cellCh(c - 1, r) === WALL, rt = cellCh(c + 1, r) === WALL;
+  g.fillStyle = C.gate;
+  // 門從牆裡伸出來，開的時候縮回去，留一小截看得出原本有門
+  const len = Math.max(.16, k) * px, x = c * px, y = r * px, th = px * .56, o = (px - th) / 2;
+  if (up) g.fillRect(x + o, y, th, len + (k > .9 ? 1 : 0));
+  else if (dn) g.fillRect(x + o, y + px - len - (k > .9 ? 1 : 0), th, len + 1);
+  else if (lf) g.fillRect(x, y + o, len + (k > .9 ? 1 : 0), th);
+  else if (rt) g.fillRect(x + px - len - (k > .9 ? 1 : 0), y + o, len + 1, th);
+}
+function drawPort(g, p, px) {
+  const x = (p.c + .5) * px, y = (p.r + .5) * px, col = PORT_COL[p.k] || PORT_COL[1];
+  disc(g, x, y, px * .56); g.fillStyle = col; g.fill();
+  disc(g, x, y, px * .4); g.fillStyle = mix(col, '#000000', .62); g.fill();
+  g.strokeStyle = mix(col, '#ffffff', .45); g.lineWidth = px * .07; g.lineCap = 'round';
+  for (let i = 0; i < 3; i++) { const a = clock * 2.6 + i * TAU / 3; g.beginPath(); g.arc(x, y, px * (.16 + i * .07), a, a + 1.5); g.stroke(); }
+}
+// 出發前的提示：哪個圈通哪個圈、哪個開關開哪道門
+function drawHints(g, px) {
+  g.save();
+  g.setLineDash([px * .3, px * .34]); g.lineDashOffset = -clock * px * 1.4; g.lineWidth = px * .13; g.lineCap = 'round'; g.globalAlpha = .85;
+  const link = (x0, y0, x1, y1, col) => {
+    const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, dx = x1 - x0, dy = y1 - y0;
+    g.strokeStyle = col; g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(mx - dy * .16, my + dx * .16, x1, y1); g.stroke();
+  };
+  ports.forEach((p, i) => { if (p.to > i) { const q = ports[p.to]; link((p.c + .5) * px, (p.r + .5) * px, (q.c + .5) * px, (q.r + .5) * px, PORT_COL[p.k] || PORT_COL[1]); } });
+  if (switchCell) {
+    let gc = 0, gr = 0, n = 0;
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) if (grid[r][c] === GATE) { gc += c + .5; gr += r + .5; n++; }
+    if (n) link((switchCell.c + .5) * px, (switchCell.r + .5) * px, gc / n * px, gr / n * px, C.gate);
+  }
+  g.restore();
+}
+function drawGoal(g, G, px) {
+  const x = (G.c + .5) * px, y = (G.r + .5) * px;
+  if (G.taken) return;
+  const k = frac(clock * .7);
+  g.globalAlpha = (1 - k) * .8; disc(g, x, y, px * (.6 + k * .55)); g.strokeStyle = C.goal; g.lineWidth = px * .09; g.stroke(); g.globalAlpha = 1;
+  star5(g, x, y, px * (.3 + Math.sin(clock * 4) * .03), Math.sin(clock * 1.4) * .25); g.fillStyle = C.goal; g.fill();
+}
+function drawBall(g, b, px) {
+  let x = b.x * px, y = b.y * px, r = BALL_R * px, a = 1;
+  if (fallAt && (state === 'falling' ? b === fallBall : b.done && b.last)) {          // 掉進去：繞著洞口轉兩圈、越來越小
+    const t = state === 'falling' ? Math.min(1, anim / FALL_TIME) : state === 'cleared' ? Math.min(1, anim / .5) : 1;
+    const q = t * 5, rr = (1 - t) * (1 - t), dx = fallAt.dx * Math.cos(q) - fallAt.dy * Math.sin(q), dy = fallAt.dx * Math.sin(q) + fallAt.dy * Math.cos(q);
+    x = (fallAt.x + dx * rr) * px; y = (fallAt.y + dy * rr) * px;
+    r *= 1 - t * .8; a = t > .75 ? (1 - t) * 4 : 1;
+    if (state !== 'falling' && t >= 1) return;
+  } else if (b.done) return;
+  if (b.pop < 1) r *= b.pop < .7 ? b.pop / .7 * 1.15 : 1.15 - (b.pop - .7) / .3 * .15;      // 從起點冒出來
+  if (r < .5) return;
+  if (b.air > 0) {                                                                         // 在飛：影子留在地上、球往上抬
+    const h = Math.sin((1 - b.air / AIR_TIME) * Math.PI);
+    g.globalAlpha = .28; disc(g, x, y, r * (1 - h * .25)); g.fillStyle = '#000000'; g.fill(); g.globalAlpha = 1;
+    y -= h * px * .75; r *= 1 + h * .28;
+  }
+  g.globalAlpha = a * (mode === 'demo' ? .85 : 1);
+  drawBallAt(g, b, x, y, r);
+  g.globalAlpha = 1;
+}
+let darkCv = null;
+function drawDark(g, px) {
+  const s = Math.max(60, Math.round(board / 2));
+  if (!darkCv || darkCv.width !== s) darkCv = mkCanvas(s, s);
+  if (!darkCv) return;
+  const d = darkCv.getContext('2d'), q = s / N;
+  d.globalCompositeOperation = 'source-over'; d.clearRect(0, 0, s, s); d.globalAlpha = 1;
+  d.fillStyle = '#04050a'; d.fillRect(0, 0, s, s);
+  d.globalCompositeOperation = 'destination-out';
+  const see = (x, y, R) => { for (const [k, al] of [[1, .45], [.82, .7], [.66, 1]]) { d.globalAlpha = al; disc(d, x * q, y * q, R * k * q); d.fill(); } };
+  for (const b of balls) if (!b.done) see(b.x, b.y, 3.3 + Math.sin(clock * 2) * .06);
+  for (const L of lamps) if (L.lit) see(L.c + .5, L.r + .5, 4.4 * L.t);
+  d.globalCompositeOperation = 'source-over';
+  g.globalAlpha = darkT * .97;
+  g.save(); roundBox(g, 0, 0, board, board, px * .9); g.clip(); g.drawImage(darkCv, 0, 0, board, board); g.restore();
+  // 終點、沒點的燈在黑暗裡微微發光，才知道往哪走
+  for (const G of goals) if (!G.taken) { g.globalAlpha = darkT * (.55 + Math.sin(clock * 3) * .25); star5(g, (G.c + .5) * px, (G.r + .5) * px, px * .32, 0); g.fillStyle = C.goal; g.fill(); }
+  for (const L of lamps) if (!L.lit) { g.globalAlpha = darkT * .4; disc(g, (L.c + .5) * px, (L.r + .5) * px, px * .16); g.fillStyle = TERRAIN.lamp; g.fill(); }
+  g.globalAlpha = 1;
+}
+let clearLine = false;            // 過關畫面上要不要留著那條金線
+
+/* 物理那邊發生的事，換成看得到、聽得到的東西 */
+hooks.wall = (v, x, y, b) => {
+  if (mode === 'show') return;
+  sfxWall(v);
+  if (v > 4) burst(x, y, 3 + Math.min(5, v | 0), [theme.wall, mix(theme.wall, theme.floor, .5)], { v: v * .5, life: .3, r: .06 });
+  if (v > 8) buzz(8);
+};
+hooks.fall = b => { if (mode === 'show') return; sfxFall(); buzz(40); pop(fallAt.x, fallAt.y, pickOf(Math.random, ['啊', '掉了', '哎呀', '啵'])); };
+hooks.goal = (all, b) => {
+  const f = fallAt || { x: ball.x, y: ball.y };
+  if (mode === 'show') return;
+  if (all) { sfxClear(); buzz(25); clearLine = true; burst(f.x, f.y, 46, [C.goal, '#ffffff', theme.wall, '#e0745c', '#4aa3c4', '#57c46a'], { v: 9, life: 1.1, r: .13, g: 7, sq: 1 }); }
+  else { sfxHalf(); burst(f.x, f.y, 14, [C.goal, '#ffffff'], { v: 5, life: .6, r: .1 }); pop(f.x, f.y, '還有一顆'); }
+};
+hooks.port = (p, q) => {
+  if (mode !== 'show') sfxPort();
+  const col = PORT_COL[p.k] || PORT_COL[1];
+  burst(p.c + .5, p.r + .5, 8, [col, mix(col, '#ffffff', .5)], { v: 4, life: .4 });
+  burst(q.c + .5, q.r + .5, 12, [col, mix(col, '#ffffff', .5)], { v: 6, life: .5 });
+};
+hooks.jump = b => { if (mode !== 'show') sfxJump(); burst(b.x, b.y, 6, [TERRAIN.pad, TERRAIN.padHi], { v: 4, life: .35 }); };
+hooks.land = b => { if (mode !== 'show') sfxLand(); burst(b.x, b.y, 7, [mix(theme.floor, theme.wall, .4)], { v: 4, life: .35, r: .08 }); };
+hooks.lamp = L => { if (mode !== 'show') { sfxLamp(); pop(L.c + .5, L.r + .5, '燈亮了'); } };
+hooks.near = b => { if (mode === 'show' || mode === 'demo') return; sfxNear(); pop(b.x, b.y, '好險'); };
+hooks.sw = () => { if (mode === 'show') return; sfxSwitch(); buzz(20); pop(switchCell.c + .5, switchCell.r + .5, '門開了'); burst(switchCell.c + .5, switchCell.r + .5, 12, [C.gate, '#ffffff'], { v: 5, life: .5 }); };
+/* ══════════════ 遊戲中的資訊 ══════════════ */
+const $ = id => document.getElementById(id);
+const overlay = $('overlay'), panel = $('panel'), hudbar = $('hudbar'), side = $('side');
+let scene = null;             // 主畫面後面自己滾的那一盤
+let overlayKind = '';         // half＝半張（盤面看得到）、full＝整頁
+let pausedFrom = 'playing';
+let newSkin = null;           // 剛解鎖的球
+const isTouch = () => (navigator.maxTouchPoints || 0) > 0;
 
 function fmtTime(t) {
   const m = Math.floor(t / 60), s = t - m * 60;
-  return m > 0 ? m + ':' + (s < 10 ? '0' : '') + s.toFixed(1) : s.toFixed(1) + 's';
+  return m > 0 ? m + ':' + (s < 10 ? '0' : '') + s.toFixed(1) : s.toFixed(1) + ' 秒';
 }
 // 星星用實心／空心兩種字元，不用顏色區分 —— 顏色在小尺寸下辨識度差，形狀不會。
 function starStr(n) { return '★★★'.slice(0, n) + '☆☆☆'.slice(0, 3 - n); }
 
-function draw() {
-  if (!ctx) return;
-  ctx.fillStyle = C.bg;
-  ctx.fillRect(0, 0, W, H);
-  if (!grid) return;
-
-  // 盤面隨傾斜輕微位移，讓「盤子在傾斜」這件事看得見；掉洞時疊加震動
-  let shx = tiltX * 5, shy = tiltY * 5;
-  if (shake > 0) {
-    const amp = shake * 13;
-    shx += (Math.random() * 2 - 1) * amp;
-    shy += (Math.random() * 2 - 1) * amp;
-  }
-
-  ctx.save();
-  ctx.translate(ox + shx, oy + shy);
-
-  // 盤底：單一實色。夠亮讓路徑清楚、夠沉不刺眼，暖灰不是慘白。
-  ctx.fillStyle = C.board;
-  ctx.fillRect(0, 0, board, board);
-
-  /* 逐格填色時必須對齊像素邊界再畫。
-     cellPx 通常不是整數（例如 410/19 ≈ 21.58），直接 fillRect 會在每格邊緣留下
-     半透明的抗鋸齒縫 → 整片牆看起來爬滿格線，像試算表。這是廉價感的來源之一。 */
-  const cellRect = (c, r) => {
-    const x0 = Math.floor(c * cellPx), y0 = Math.floor(r * cellPx);
-    ctx.fillRect(x0, y0, Math.ceil((c + 1) * cellPx) - x0, Math.ceil((r + 1) * cellPx) - y0);
-  };
-
-  // 地形。對比刻意拉高：地形換了玩家要一眼看見，
-  // 否則「剎不住」會被當成 bug 而不是設計。實色色塊，不做反光也不做顆粒。
-  for (let r = 0; r < N; r++) {
-    for (let c = 0; c < N; c++) {
-      const ch = grid[r][c];
-      if (ch === ICE) { ctx.fillStyle = C.ice; cellRect(c, r); }
-      else if (ch === SAND) { ctx.fillStyle = C.sand; cellRect(c, r); }
-      else if (FLOW[ch]) { ctx.fillStyle = C.flow; cellRect(c, r); }
-    }
-  }
-
-  /* 逆流的方向箭頭。
-     這不是紋理，是**標示**：玩家在進入之前就必須知道流往哪邊，才有可能提前壓住傾斜。
-     位置由格座標決定（不是亂數），所以每幀都在同一個地方，不會變成閃爍的雜訊。
-     用一個開口朝向流向的 V 字，比實心三角更輕、也不會蓋掉底下的球。 */
-  ctx.strokeStyle = C.flowArw;
-  ctx.lineWidth = Math.max(1.4, cellPx * 0.10);
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  for (let r = 0; r < N; r++) {
-    for (let c = 0; c < N; c++) {
-      const d = FLOW[grid[r][c]];
-      if (!d) continue;
-      const x = (c + 0.5) * cellPx, y = (r + 0.5) * cellPx, s = cellPx * 0.24;
-      // 沿流向前進 s、左右各退 s 畫成 V
-      const px = -d[1], py = d[0];        // 垂直於流向
-      ctx.beginPath();
-      ctx.moveTo(x - d[0] * s + px * s, y - d[1] * s + py * s);
-      ctx.lineTo(x + d[0] * s, y + d[1] * s);
-      ctx.lineTo(x - d[0] * s - px * s, y - d[1] * s - py * s);
-      ctx.stroke();
-    }
-  }
-
-  // 牆（陰影方向跟著傾斜，強化立體感）
-  /* 牆：單一實色，就這樣。
-     ⚠ 不要偽 3D 側壁、不要頂部高光、不要格線、不要漸層。
-       v7 加每格亮邊 → 看起來像廉價磚牆；v8 加 forced perspective 側壁 → 更廉價。
-       兩次都是同一個毛病：**用擬真效果冒充質感**。這個遊戲的定位是簡單平面，
-       克制才是功力（Gary 對其他作品也是這個偏好）。 */
-  /* 牆分兩層畫：**貼著通道的牆**用牆色，**完全被包在裡面的實心區**用更暗的填充色。
-     這不是裝飾，是資訊層級：只有貼著通道的那一圈牆會影響球，深處的實心區玩家永遠碰不到。
-     全部塗成同一個深色的話，稀疏的關卡（例如第 1 關）整面盤子看起來就是一大塊死黑，
-     迷宮的形狀被淹掉。分開之後，路徑是圖、實心區是地，關卡越後面越密的差異也才看得出來。
-     ⚠ 兩個都是實色。這不是漸層、不是陰影、不是偽 3D。 */
-  ctx.fillStyle = C.bulk;
-  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
-    if (grid[r][c] !== WALL || wallEdge[r * N + c]) continue;
-    cellRect(c, r);
-  }
-  ctx.fillStyle = C.wall;
-  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
-    if (grid[r][c] !== WALL || !wallEdge[r * N + c]) continue;
-    cellRect(c, r);
-  }
-
-  /* 門與開關。
-     兩者同色，而且是盤面上唯一的紫 —— 玩家不必被文字教學，看顏色就知道這兩個東西是一組的。
-     關著＝實心擋住通道；開了＝只剩兩條細邊框，讓人看得出「這裡本來有一道門」。 */
-  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
-    if (grid[r][c] !== GATE) continue;
-    if (!gateOpen) { ctx.fillStyle = C.gate; cellRect(c, r); }
-    else {
-      const x0 = Math.floor(c * cellPx), y0 = Math.floor(r * cellPx);
-      const w = Math.ceil((c + 1) * cellPx) - x0, h = Math.ceil((r + 1) * cellPx) - y0;
-      const t = Math.max(2, cellPx * 0.16);
-      ctx.fillStyle = C.gateOpen;
-      /* 門開了：門框留在「門原本嵌在牆上」的那幾條邊。
-         ⚠ 不能用格子的長寬去猜方向 —— 每一格都接近正方形，猜出來的方向對一半錯一半。
-           正確的判準是看哪一邊貼著牆：門是嵌在牆上的，門框當然留在牆那一側。 */
-      if (cellCh(c, r - 1) === WALL) ctx.fillRect(x0, y0, w, t);
-      if (cellCh(c, r + 1) === WALL) ctx.fillRect(x0, y0 + h - t, w, t);
-      if (cellCh(c - 1, r) === WALL) ctx.fillRect(x0, y0, t, h);
-      if (cellCh(c + 1, r) === WALL) ctx.fillRect(x0 + w - t, y0, t, h);
-    }
-  }
-  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
-    if (grid[r][c] !== SWITCH) continue;
-    const x = (c + 0.5) * cellPx, y = (r + 0.5) * cellPx, rad = SWITCH_R * cellPx;
-    ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2);
-    if (gateOpen) { ctx.fillStyle = C.gate; ctx.fill(); }      // 踩過了＝實心
-    else { ctx.lineWidth = Math.max(2, cellPx * 0.16); ctx.strokeStyle = C.gate; ctx.stroke(); }
-  }
-
-  // 洞
-  for (let r = 0; r < N; r++) {
-    for (let c = 0; c < N; c++) {
-      const ch = grid[r][c];
-      if (ch !== HOLE && ch !== GOAL) continue;
-      const x = (c + 0.5) * cellPx, y = (r + 0.5) * cellPx, rad = HOLE_R * cellPx;
-      if (ch === GOAL) {
-        // 終點：同樣是實心圓，靠一圈亮色環跟陷阱區分
-        ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2);
-        ctx.fillStyle = C.hole; ctx.fill();
-        ctx.lineWidth = Math.max(2, cellPx * 0.13);
-        ctx.strokeStyle = C.goal; ctx.stroke();
-      } else {
-        // 洞：實心圓，不做漸層深度。形狀和顏色已經足以表達「這裡不能碰」。
-        ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2);
-        ctx.fillStyle = C.hole; ctx.fill();
-      }
-    }
-  }
-
-  // 珠子
-  let bx = ball.x * cellPx, by = ball.y * cellPx, br = BALL_R * cellPx;
-  let alpha = 1;
-  if (state === 'falling' && fallAt) {
-    const t = Math.min(1, anim / FALL_TIME);
-    bx = fallAt.x * cellPx; by = fallAt.y * cellPx;
-    br = BALL_R * cellPx * (1 - t * 0.85);
-    alpha = 1 - t * 0.7;
-  } else if (state === 'cleared' && fallAt) {
-    const t = Math.min(1, anim / CLEAR_TIME);
-    bx = fallAt.x * cellPx; by = fallAt.y * cellPx;
-    br = BALL_R * cellPx * (1 - t * 0.8);
-    alpha = 1 - t * 0.5;
-  }
-  if (br > 0.4) {
-    ctx.globalAlpha = alpha;
-    // 球踩在冰上時罩一層藍光 —— 「現在轉不動」要是看得見的狀態，不是只能用猜的
-    // 球：實色圓 + 一個固定的小高光點。不做徑向漸層、不做投影、不做冰上光暈。
-    ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2);
-    ctx.fillStyle = C.ball; ctx.fill();
-    ctx.beginPath();
-    ctx.arc(bx - br * 0.30, by - br * 0.30, br * 0.26, 0, Math.PI * 2);
-    ctx.fillStyle = C.ballHi; ctx.fill();
-
-    ctx.globalAlpha = 1;
-  }
-
-  // 盤框
-  ctx.lineWidth = 3; ctx.strokeStyle = C.frame;
-  ctx.strokeRect(0, 0, board, board);
-  ctx.restore();
-
-  if (state !== 'menu') drawHud();
-
-  // 過關閃光
-  if (flash > 0) {
-    ctx.fillStyle = 'rgba(232,185,58,' + (flash * 0.20).toFixed(3) + ')';
-    ctx.fillRect(0, 0, W, H);
-  }
-
-  if (state === 'ready') drawReady();
-}
-
-const FONT = '-apple-system,BlinkMacSystemFont,system-ui,"Noto Sans TC","PingFang TC",sans-serif';
-
-/* HUD 的排法有理由，不是隨手擺的：
-   · 星等放右上（最顯眼的角落）—— 這遊戲的貨幣是「穩」，星等才是玩家真正在追的東西
-   · 計時放下方、而且是暗色 —— 明確不做限時（Gary 定調），碼表不該搶注意力，
-     但拿掉又會少一個回顧自己有沒有進步的依據，所以留著、降級
-   · 暫停鍵是 DOM 元素不是畫在 canvas 上（見 layoutHud），這樣才有真的可點區域 */
-function drawHud() {
-  const cs = starFor(fails);
-  ctx.textBaseline = 'middle';
-
-  // 左：關卡編號 + 這關在考什麼
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#f2ece0';
-  ctx.font = '600 16px ' + FONT;
-  const lx = 62;                       // 讓開左上角的暫停鍵
-  ctx.fillText(String(level + 1).padStart(2, '0'), lx, hudTop);
-  ctx.fillStyle = '#a1937c';
-  ctx.font = '13px ' + FONT;
-  ctx.fillText(LEVEL_NAMES[level] || '', lx + 26, hudTop + 1);
-
-  // 右：星等。掉星是即時的，玩家掉一次就馬上看到少一顆 → 立刻有重來的動機
-  ctx.textAlign = 'right';
-  ctx.font = '15px ' + FONT;
-  ctx.fillStyle = cs === 3 ? '#e8b93a' : (cs === 2 ? '#a1937c' : '#d9705c');
-  ctx.fillText(starStr(cs), W - 18, hudTop);
-
-  // 下：計時與最佳（次要資訊）
-  ctx.textAlign = 'center';
-  ctx.font = '13px ' + FONT;
-  ctx.fillStyle = '#8b7f6b';
-  const best = times[String(level)];
-  ctx.fillText(fmtTime(elapsed) + (best !== undefined ? '　·　最佳 ' + fmtTime(best) : ''),
-    W / 2, H - safeB - 30);
-  ctx.font = '11px ' + FONT;
-  ctx.fillStyle = '#6d624f';
-  const modeTxt = controlMode === 'tilt' ? '傾斜手機' : (controlMode === 'drag' ? '拖曳畫面' : '方向鍵 / WASD');
-  ctx.fillText(modeTxt, W / 2, H - safeB - 13);
-
-  // 踩到開關的提示。門常常在畫面另一頭，不講一聲玩家不知道剛才發生了什麼事。
-  if (gateFlash > 0) {
-    ctx.globalAlpha = Math.min(1, gateFlash * 1.6);
-    ctx.textAlign = 'center';
-    ctx.font = '600 15px ' + FONT;
-    ctx.fillStyle = C.gateOpen;
-    ctx.fillText('門開了', W / 2, oy - 16);
-    ctx.globalAlpha = 1;
-  } else if (nameShow > 0) {
-    ctx.globalAlpha = Math.min(1, nameShow / 0.5);
-    ctx.textAlign = 'center';
-    ctx.font = '600 15px ' + FONT;
-    ctx.fillStyle = '#e8b93a';
-    ctx.fillText(CHAPTERS[chapterOf(level)].name + '　·　' + (LEVEL_NAMES[level] || ''), W / 2, oy - 16);
-    ctx.globalAlpha = 1;
-  }
-}
-
-/* ready：球已就位但還沒放行。
-   沒有這一屏，球會在玩家還在看「這關是什麼」的時候就自己滾走 —— 開局先掉一次，
-   那不是難度是漏設計。盤面照常畫在後面，玩家可以先看清楚地形再開球。 */
-function drawReady() {
-  /* ⚠ 卡片不壓在盤面上。
-     ready 的用途就是讓玩家先把地形看清楚 —— 把字蓋在迷宮上等於自己拆自己的台。
-     盤面下方本來就有一塊空白（重心刻意偏上，留給持機的手），字放那裡。
-     只有在那塊空白不夠高（橫式／小視窗）時，才退回蓋在盤面中央並加一層壓暗。 */
-  const below = H - safeB - 46 - (oy + board);
-  const roomy = below >= 132;
-  let y;
-  if (roomy) {
-    y = oy + board + (below - 132) * 0.42 + 26;
-  } else {
-    ctx.fillStyle = 'rgba(21,18,13,0.62)';
-    ctx.fillRect(0, 0, W, H);
-    y = oy + board / 2 - 40;
-  }
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-
-  const ch = CHAPTERS[chapterOf(level)];
-  ctx.font = '600 11px ' + FONT;
-  ctx.fillStyle = '#8b7f6b';
-  ctx.fillText('第 ' + (chapterOf(level) + 1) + ' 章　' + ch.name, W / 2, y);
-
-  ctx.font = '700 25px ' + FONT;
-  ctx.fillStyle = '#f2ece0';
-  ctx.fillText(LEVEL_NAMES[level] || ('第 ' + (level + 1) + ' 關'), W / 2, y + 32);
-
-  ctx.font = '13px ' + FONT;
-  ctx.fillStyle = '#a1937c';
-  ctx.fillText('第 ' + (level + 1) + ' 關　·　' + starStr(stars[String(level)] || 0), W / 2, y + 62);
-
-  // 呼吸的提示字：靜止的畫面需要一個動的東西，玩家才知道遊戲在等他而不是卡住了
-  const pulse = 0.55 + 0.45 * Math.sin(readyT * 3.0);
-  ctx.globalAlpha = pulse;
-  ctx.font = '600 15px ' + FONT;
-  ctx.fillStyle = '#e8b93a';
-  ctx.fillText(controlMode === 'tilt' ? '傾斜手機開始' : '輕點畫面開始', W / 2, y + 106);
-  ctx.globalAlpha = 1;
-}
-
-/* ══════════════ 疊層 UI ══════════════ */
-const overlay = document.getElementById('overlay');
-const panel = document.getElementById('panel');
-
-const hudbar = document.getElementById('hudbar');
-// 遊戲中才顯示暫停鍵；選單與過關畫面上它只會擋到東西
+// 遊戲中才顯示暫停鍵和水平儀；選單與過關畫面上它只會擋到東西
 function layoutHud() {
-  if (!hudbar) return;
-  const show = state === 'ready' || state === 'playing' || state === 'falling';
-  hudbar.classList[show ? 'remove' : 'add']('hidden');
+  const show = mode !== 'show' && (state === 'ready' || state === 'playing' || state === 'falling' || state === 'cleared');
+  for (const el of [hudbar, side]) if (el) el.classList[show ? 'remove' : 'add']('hidden');
 }
-function showOverlay(html) {
-  if (!panel || !overlay) return;
-  panel.innerHTML = html;
-  overlay.classList.remove('hidden');
+const text = (id, v) => { const el = $(id); if (el && el.textContent !== v) el.textContent = v; };
+function boardName() {
+  if (mode === 'daily') return dailyBoard.cache ? dailyBoard.cache.name : '每日一盤';
+  if (mode === 'deep') return deepBest > 1 ? '最深 B' + deepBest : '';
+  if (mode === 'demo') return '示範中，點一下結束';
+  return LEVEL_NAMES[level] || '';
+}
+function onHud() {
+  text('h-num', mode === 'deep' ? 'B' + deep.floor : mode === 'daily' ? '今日' : String(level + 1));
+  text('h-name', boardName());
+  const el = $('card');
+  if (el) el.innerHTML = cardHtml();
   layoutHud();
 }
-function hideOverlay() { if (overlay) overlay.classList.add('hidden'); layoutHud(); }
+/* 出發前的說明：球已就位但還沒放行，玩家可以先把地形看清楚。
+   ⚠ 字不壓在盤面上，放在盤面下方（橫的時候放右邊）。 */
+function cardHtml() {
+  const go = controlMode === 'tilt' ? '拿好手機，點一下開始' : isTouch() ? '點一下開始' : '點一下或按任意鍵開始';
+  let ch, t, tip = '';
+  if (mode === 'daily') { ch = '每日一盤'; t = boardName(); tip = '今天每個人都是這一盤。'; }
+  else if (mode === 'deep') { ch = '無底洞'; t = '地下 ' + deep.floor + ' 樓'; tip = deep.floor === 1 ? '滾進金色的洞就掉到下一層。掉進黑洞少一顆球，每五層多送一顆。' : ''; }
+  else {
+    const k = chapterOf(level);
+    ch = '第 ' + (k + 1) + ' 章　' + CHAPTERS[k].name; t = LEVEL_NAMES[level] || '';
+    if (level === 0) tip = isTouch() ? '傾斜手機，把球滾進金色的洞，別掉進黑洞。' : '用方向鍵，或按住滑鼠拖，把球滾進金色的洞。';
+    else if (CHAPTERS[k].from === level) tip = CHAPTERS[k].tip;
+    else if (dark) tip = '開始就會關燈，先把路記住。';
+  }
+  return '<div class="c-ch">' + ch + '</div><div class="c-t">' + t + '</div>' + (tip ? '<div class="c-tip">' + tip + '</div>' : '') +
+    (mode === 'deep' && deep.floor > 1 ? '' : '<div class="c-go">' + go + '</div>');
+}
+function hudTick() {
+  const card = $('card'), lvl = $('lvl'), bub = $('bub'), ready = state === 'ready';
+  if (card && card.classList) card.classList[ready ? 'add' : 'remove']('on');
+  if (lvl && lvl.style) lvl.style.display = ready ? 'none' : '';
+  if (bub && bub.style) { const k = (lvl.offsetWidth || 92) * .35; bub.style.transform = 'translate(' + (tiltX * k).toFixed(1) + 'px,' + (tiltY * k).toFixed(1) + 'px)'; }
+  text('h-star', mode === 'deep' ? '●'.repeat(Math.max(0, deep.balls)) : mode === 'demo' ? '' : starStr(starFor(fails)));
+  const best = mode === 'story' ? times[String(level)] : undefined;
+  text('h-time', ready || mode === 'demo' ? '' : fmtTime(elapsed) + (best !== undefined ? '　最佳 ' + fmtTime(best) : ''));
+}
+
+/* ══════════════ 疊層 ══════════════ */
+function showOverlay(html, kind) {
+  if (!panel || !overlay) return;
+  panel.innerHTML = html;
+  overlayKind = kind === 'half' ? 'half' : 'full';
+  overlay.classList[kind === 'half' ? 'add' : 'remove']('half');
+  overlay.classList[kind === 'big' ? 'add' : 'remove']('big');
+  overlay.classList.remove('hidden');
+  overlay.scrollTop = 0;
+  panel.style.animation = 'none'; void panel.offsetHeight; panel.style.animation = '';   // 每次換頁都重播進場
+  layoutHud();
+  dressPanel();
+}
+function hideOverlay() {
+  if (overlay) overlay.classList.add('hidden');
+  overlayKind = ''; scene = null;
+  if (state !== 'menu') clearLine = false;
+  layoutHud();
+}
+// 選單裡的小圖（關卡縮圖、說明圖示、球）放進去之後才畫
+let spinning = [];
+function dressPanel() {
+  spinning = [];
+  if (!panel.querySelectorAll) return;
+  panel.querySelectorAll('canvas').forEach(c => {
+    const g = c.getContext('2d'), d = c.dataset;
+    if (d.lv !== undefined) { const px = c.width / N; paintBoard(g, LEVELS[+d.lv], px, THEMES[chapterOf(+d.lv)]); if (LEVEL_OPT[+d.lv]) { g.fillStyle = 'rgba(4,5,10,.45)'; g.fillRect(0, 0, c.width, c.height); } }
+    else if (d.icon) paintIcon(g, d.icon, c.width);
+    else if (d.ball) spinning.push({ g, s: SKINS.find(q => q.id === d.ball), w: c.width, rot: [1, 0, 0, 0, 1, 0, 0, 0, 1], a: Math.random() * TAU });
+  });
+}
+function spinBalls(dt) {
+  for (const q of spinning) {
+    q.a += dt * .3;
+    const b = { rot: q.rot };
+    rollBall(b, Math.cos(q.a) * dt * .9, Math.sin(q.a) * dt * .9);
+    const s = ballSprite(q.s, q.rot);
+    if (s) { q.g.clearRect(0, 0, q.w, q.w); q.g.drawImage(s, 0, 0, q.w, q.w); }
+  }
+}
+function paintIcon(g, kind, w) {
+  const u = w / 2, T = THEMES[0], m = w / 2;
+  g.fillStyle = kind === 'ice' ? TERRAIN.ice : kind === 'sand' ? TERRAIN.sand : kind === 'flow' ? TERRAIN.flow : kind === 'dark' ? '#0b0d16' : T.floor;
+  g.fillRect(0, 0, w, w);
+  g.lineCap = g.lineJoin = 'round'; g.lineWidth = w * .07;
+  if (kind === 'goal') { disc(g, m, m, u * .72); g.fillStyle = C.goal; g.fill(); disc(g, m, m, u * .56); g.fillStyle = TERRAIN.hole; g.fill(); star5(g, m, m, u * .36, 0); g.fillStyle = C.goal; g.fill(); }
+  else if (kind === 'hole') { disc(g, m, m, u * .6); g.fillStyle = TERRAIN.hole; g.fill(); }
+  else if (kind === 'ice') { g.strokeStyle = '#fff'; g.beginPath(); g.moveTo(w * .25, w * .7); g.lineTo(w * .6, w * .35); g.moveTo(w * .55, w * .72); g.lineTo(w * .75, w * .52); g.stroke(); }
+  else if (kind === 'sand') { g.fillStyle = TERRAIN.sandDot; for (let i = 0; i < 12; i++) { disc(g, w * (.12 + hash(i, 1, 2) * .76), w * (.12 + hash(i, 5, 3) * .76), w * .045); g.fill(); } }
+  else if (kind === 'flow') { g.strokeStyle = TERRAIN.flowArw; for (const k of [.32, .64]) { chevron(g, w * k, m, [1, 0], w * .17); g.stroke(); } }
+  else if (kind === 'gate') { g.fillStyle = C.gate; g.fillRect(w * .62, 0, w * .18, w); disc(g, w * .3, m, w * .17); g.fill(); }
+  else if (kind === 'port') [[.3, 1], [.7, 1]].forEach(([k]) => { disc(g, w * k, m, w * .18); g.fillStyle = PORT_COL[1]; g.fill(); disc(g, w * k, m, w * .1); g.fillStyle = '#5c2a10'; g.fill(); });
+  else if (kind === 'pad') { g.fillStyle = TERRAIN.pad; g.fillRect(w * .06, w * .16, w * .4, w * .68); g.strokeStyle = TERRAIN.padHi; chevron(g, w * .26, m, [1, 0], w * .15); g.stroke(); disc(g, w * .76, m, w * .17); g.fillStyle = TERRAIN.hole; g.fill(); }
+  else if (kind === 'dark') { disc(g, m, m, u * .62); g.fillStyle = T.floor; g.fill(); disc(g, m, m, u * .24); g.fillStyle = C.ball; g.fill(); }
+  else if (kind === 'twin') { disc(g, w * .33, w * .42, w * .19); g.fillStyle = C.ball; g.fill(); disc(g, w * .68, w * .62, w * .19); g.fillStyle = '#8fc0d4'; g.fill(); }
+}
 
 function starsIn(from, to) {
   let t = 0;
@@ -1818,97 +3285,94 @@ function starsIn(from, to) {
   return t;
 }
 function chapterEnd(k) { return k + 1 < CHAPTERS.length ? CHAPTERS[k + 1].from : LEVELS.length; }
+const LOCK = '<svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="5" y="11" width="14" height="9" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
 
-/* 選關依章節分組。每章顯示自己的 ★ 進度 ——
+/* 選關依章節分組，每一關是一張小地圖。每章顯示自己的 ★ 進度 ——
    「這一章我還差 2 顆」比「全部還差 41 顆」是小得多、也具體得多的目標。 */
 function levelGrid() {
-  let h = '';
+  let h = '<div class="chaps">';
+  const now = Math.min(cleared, LEVELS.length - 1);
   for (let k = 0; k < CHAPTERS.length; k++) {
     const from = CHAPTERS[k].from, to = chapterEnd(k);
-    const locked = from > cleared;
-    h += '<div class="chap' + (locked ? ' lock' : '') + '">' +
-      '<div class="chap-h"><span class="chap-n">第 ' + (k + 1) + ' 章</span>' +
-      '<span class="chap-t">' + CHAPTERS[k].name + '</span>' +
-      '<span class="chap-s">' + (locked ? '' : '★ ' + starsIn(from, to) + '/' + ((to - from) * 3)) + '</span></div>' +
+    h += '<div class="chap"><div class="chap-h"><span class="chap-n" style="--c:' + THEMES[k].wall + '"></span>' +
+      '<span class="chap-t">' + CHAPTERS[k].name + '</span><span class="chap-u">' + CHAPTERS[k].sub + '</span>' +
+      '<span class="chap-s">★ ' + starsIn(from, to) + ' / ' + ((to - from) * 3) + '</span></div>' +
       '<div class="grid">';
     for (let i = from; i < to; i++) {
-      const lock = i > cleared;
-      const st = stars[String(i)] || 0;
-      const cls = lock ? 'lv lock' : (st === 3 ? 'lv perfect' : (st > 0 ? 'lv done' : 'lv'));
-      h += '<button class="' + cls + '"' + (lock ? ' disabled' : ' data-act="play" data-lv="' + i + '"') + '>' +
-        (i + 1) + '<span class="st">' + (st ? '★'.repeat(st) : '') + '</span></button>';
+      const open = unlocked(i), st = stars[String(i)] || 0;
+      const cls = (!open ? 'lv lock' : (st === 3 ? 'lv perfect' : (st > 0 ? 'lv done' : 'lv'))) + (i === now && open ? ' now' : '');
+      h += '<button class="' + cls + '"' + (!open ? ' disabled' : ' data-act="play" data-lv="' + i + '"') + '>' +
+        (open ? '<canvas width="114" height="114" data-lv="' + i + '"></canvas>' : '<div class="lk">' + LOCK + '</div>') +
+        '<div class="ft"><span>' + (i + 1) + '</span><span class="st">' + '★'.repeat(st) + '</span></div></button>';
     }
     h += '</div></div>';
   }
-  return h;
+  return h + '</div>';
 }
-
 function progressBar() {
-  const max = LEVELS.length * 3, got = totalStars();
+  const max = LEVELS.length * 3, got = totalStars(), n = Object.keys(stars).filter(k => stars[k] > 0).length;
   return '<div class="prog"><i style="width:' + Math.round(got / max * 100) + '%"></i></div>' +
-    '<div class="progtx"><span>★ ' + got + ' / ' + max + '</span><span>' +
-    Math.min(cleared, LEVELS.length) + ' / ' + LEVELS.length + ' 關</span></div>';
+    '<div class="progtx"><span>★ ' + got + ' / ' + max + '</span><span>' + Math.max(n, Math.min(cleared, LEVELS.length)) + ' / ' + LEVELS.length + ' 關</span></div>';
 }
+const barHtml = (title, right) => '<div class="bar"><button class="ghost" data-act="title">‹ 返回</button><h2>' + title + '</h2><span>' + (right || '') + '</span></div>';
 
 function showTitle() {
   state = 'menu';
-  const started = cleared > 0;
+  clearLine = false;
+  const started = cleared > 0 || totalStars() > 0;
   const wiped = progressWiped;
   progressWiped = false;              // 只提示一次，之後回主畫面不再重複
-  showOverlay(
-    '<h1>迷宮球</h1><div class="sub">tilt maze</div>' +
-    (wiped ? '<div class="sp"></div><div class="msg" style="color:var(--gold);border:1px solid #4a3f1c;border-radius:var(--r);padding:14px">關卡已全面改版：' + LEVELS.length + ' 關、六個章節，新增逆流與開關兩種機制。\n舊進度不適用，已從第 1 關重新開始。</div>' : '') +
-    '<div class="sp"></div>' +
-    (started ? progressBar() + '<div class="sp"></div>'
-             : '<div class="msg">傾斜手機，把金珠滾進<span style="color:var(--gold)">金色終點洞</span>。\n穩住手，別讓它掉進黑洞。</div><div class="sp"></div>') +
-    '<button class="primary" data-act="start">' + (started ? '繼續第 ' + Math.min(cleared + 1, LEVELS.length) + ' 關' : '開始遊戲') + '</button>' +
-    (started ? '<button data-act="levels">選擇關卡</button>' : '') +
-    '<button data-act="howto">怎麼玩</button>' +
-    '<button class="ghost" data-act="settings">設定</button>' +
-    '<div class="note">' + APP_VERSION + ' · 關卡 v' + LEVELS_VERSION + '</div>',
-  );
+  const n = Math.min(cleared + 1, LEVELS.length), today = daily.d === dayKey();
+  const small = (t, hot) => '<small' + (hot ? ' class="hot"' : '') + '>' + t + '</small>';
+  newScene();
+  showOverlay('<div class="box"><h1>迷宮球</h1>' +
+    (wiped ? '<div class="sp-s"></div><div class="msg hot">關卡已全面改版，共 ' + LEVELS.length + ' 關。\n舊進度不適用，從第 1 關重新開始。</div>' : '') +
+    '<div class="sp-s"></div>' +
+    (started ? progressBar() : '<div class="msg">傾斜手機，把球滾進<b class="hot">金色的洞</b>。別掉進黑洞。</div><div class="sp-s"></div>') +
+    '<button class="primary" data-act="start">' + (!started ? '開始遊戲' : cleared >= LEVELS.length ? '再玩一次最後一關' : '繼續第 ' + n + ' 關') + '</button>' +
+    '<div class="two"><button data-act="levels">選關' + small(LEVELS.length + ' 關・' + CHAPTERS.length + ' 章') + '</button>' +
+    '<button data-act="daily">每日一盤' + small(today ? starStr(daily.s) : '今天還沒玩', !today) + '</button>' +
+    '<button data-act="deep">無底洞' + small(deepBest > 0 ? '最深 B' + deepBest : '能掉多深？') + '</button>' +
+    '<button data-act="skins">換球' + small(SKINS.filter(skinOpen).length + ' / ' + SKINS.length) + '</button></div>' +
+    '<div class="links"><button class="ghost" data-act="howto">怎麼玩</button><button class="ghost" data-act="settings">設定</button></div>' +
+    '<div class="note" style="margin:0">' + APP_VERSION + '</div></div>', 'half');
 }
 function showLevels() {
-  showOverlay('<h1>選擇關卡</h1><div class="sub">select level</div>' +
-    '<div class="sp-s"></div>' + progressBar() + '<div class="sp"></div>' +
-    levelGrid() +
-    '<div class="note">★★★ 無失誤　★★ 失誤 2 次內　★ 完成</div>' +
-    '<button class="ghost" data-act="title">返回</button>');
+  showOverlay(barHtml('選擇關卡', '★ ' + totalStars()) + levelGrid() +
+    '<div class="sp"></div><div class="note">★★★ 沒掉過　★★ 掉 2 次以內　★ 過關<br>每一章的第一關隨時可以玩。</div>', 'big');
 }
-/* 「怎麼玩」是獨立一屏，不是塞在主畫面的一段小字。
-   有了逆流跟開關兩個新機制之後，光靠顏色自己看懂的成本太高 ——
-   但也不做強制教學：想看的人才點進來，不擋在開始遊戲前面。 */
+/* 「怎麼玩」是獨立一屏。不強制教學：想看的人才點進來，不擋在開始遊戲前面。 */
 function showHowTo() {
-  const lg = (col, t, d) => '<div class="lg"><s style="background:' + col + '"></s><span>' +
-    '<b style="color:var(--text);font-weight:600">' + t + '</b>　' + d + '</span></div>';
-  showOverlay('<h1>怎麼玩</h1><div class="sub">how to play</div><div class="sp"></div>' +
-    '<div class="msg" style="margin-bottom:18px">傾斜手機控制盤面。球不會自己停 —— 要停下來得往反方向傾。</div>' +
+  const lg = (k, t, d) => '<div class="lg"><canvas width="68" height="68" data-icon="' + k + '"></canvas><span><b>' + t + '</b>　' + d + '</span></div>';
+  showOverlay(barHtml('怎麼玩') +
+    '<div class="msg">' + (isTouch() ? '傾斜手機，球就會滾。點一下開始的那一刻，手機的角度就當成水平。\n不想傾斜的話，到設定改成<b>用手指拖</b>。' : '方向鍵或 WASD，也可以按住滑鼠拖。按著 Shift 會比較溫和。\nP 暫停、R 重來。') + '\n球不會自己停：要停下來得往反方向傾。</div><div class="sp"></div>' +
     '<div class="legend">' +
-    lg(C.goal, '金圈洞', '終點，滾進去就過關') +
-    lg(C.hole, '黑洞', '掉下去回起點，並少一顆星') +
-    lg(C.ice, '冰', '摩擦幾乎為零，速度會自己越堆越高') +
-    lg(C.sand, '沙', '很黏，衝進去馬上失速') +
-    lg(C.flow, '逆流', '順著箭頭推你，得一直往前壓住傾斜') +
-    lg(C.gate, '門與開關', '同色成對。踩到開關，那道門才會開') +
+    lg('goal', '金色的洞', '終點') +
+    lg('hole', '黑洞', '掉下去回起點，少一顆星') +
+    lg('ice', '冰', '停不下來，越滑越快') +
+    lg('sand', '沙', '很黏，滾不動') +
+    lg('flow', '逆流', '一直把球往箭頭方向推') +
+    lg('gate', '門和開關', '踩了開關，門才會開') +
+    lg('port', '傳送圈', '同顏色相通') +
+    lg('pad', '跳板', '夠快才飛得過洞，箭頭變綠就是夠快') +
+    lg('dark', '關燈', '先記路再出發，碰到燈會亮一塊') +
+    lg('twin', '雙球', '兩顆都要進洞') +
     '</div>' +
-    '<div class="note">★★★ 無失誤　★★ 失誤 2 次內　★ 完成。<br>不計時，所以評的是穩不是快。<br><br>' +
-    'iPhone / Android 第一次開始會請求動作感測器權限；<br>電腦上用方向鍵或滑鼠拖曳。</div>' +
-    '<button class="ghost" data-act="title">返回</button>');
+    '<div class="note">★★★ 沒掉過　★★ 掉 2 次以內　★ 過關<br>不計時，評的是穩。</div>', 'big');
 }
 function showSettings() {
-  showOverlay('<h1>設定</h1><div class="sub">settings</div><div class="sp"></div>' +
+  showOverlay(barHtml('設定') +
     '<div class="row"><span>靈敏度</span><input type="range" id="sens" min="0.4" max="2.2" step="0.1" value="' + sens + '"><b id="sensv">' + sens.toFixed(1) + '</b></div>' +
-    '<button data-act="recal">把目前姿勢設為水平</button>' +
-    '<div class="note">拿著手機的角度不會是完全水平。覺得球一直往同一邊跑，就按上面那顆重新校正。</div>' +
-    '<button data-act="sfx">音效　' + (sfxOn ? '開' : '關') + '</button>' +
+    (isTouch() ? '<button data-act="ctrl">操控　' + (ctrlPref === 'drag' ? '用手指拖' : '傾斜手機') + '</button>' : '') +
+    (isTouch() && ctrlPref !== 'drag' ? '<button data-act="recal">把現在的角度設成水平</button>' : '') +
+    '<div class="seg"><button data-act="sfx">音效　' + (sfxOn ? '開' : '關') + '</button><button data-act="music">音樂　' + (musicOn ? '開' : '關') + '</button></div>' +
     '<button data-act="update">檢查更新（' + APP_VERSION + '）</button>' +
     '<div class="sp-s"></div>' +
-    (cleared > 0
+    (cleared > 0 || totalStars() > 0
       ? '<button data-act="reset" class="' + (resetArmed ? 'danger' : 'ghost') + '">' +
         (resetArmed ? '再按一次，' + cleared + ' 關進度與 ★' + totalStars() + ' 會全部清掉' : '重新開始（清除進度）') + '</button>' +
         (resetArmed ? '<button class="ghost" data-act="settings">取消</button>' : '')
-      : '<div class="note">目前沒有進度可清除。</div>') +
-    '<button class="ghost" data-act="title">返回</button>');
+      : '<div class="note">目前沒有進度可清除。</div>'));
   const el = document.getElementById('sens');
   if (el && el.addEventListener) el.addEventListener('input', function () {
     sens = parseFloat(el.value) || 1;
@@ -1917,62 +3381,150 @@ function showSettings() {
     if (v) v.textContent = sens.toFixed(1);
   });
 }
+function showSkins() {
+  const now = skinNow().id;
+  showOverlay(barHtml('換球', '★ ' + totalStars()) + '<div class="balls">' + SKINS.map(s => {
+    const open = skinOpen(s);
+    return '<button class="bl' + (open ? '' : ' lock') + (s.id === now ? ' now' : '') + '"' + (open ? ' data-act="skin" data-id="' + s.id + '"' : ' disabled') + '>' +
+      '<canvas width="112" height="112" data-ball="' + s.id + '"></canvas>' + (open ? s.name : '？') + '<small>' + (s.id === now ? '使用中' : open ? '' : skinWhy(s)) + '</small></button>';
+  }).join('') + '</div><div class="sp"></div><div class="note">星星越多，球越多。</div>', 'big');
+}
+const bigStars = n => '<div class="stars">' + [0, 1, 2].map(i => '<i' + (i < n ? ' class="on"' : '') + '>★</i>').join('') + '</div>';
+function ringStars(n) { for (let i = 0; i < n; i++) setTimeout(() => { if (state === 'menu') sfxStar(i); }, 150 + i * 160); }
+const skinNews = () => newSkin ? '<div class="sp-s"></div><div class="msg hot">解鎖新的球：' + newSkin.name + '</div>' : '';
+
 function showCleared() {
   state = 'menu';
-  const best = times[String(level)];
-  const got = starFor(fails);
-  const hint = got === 3 ? '三星達成' : (got === 2 ? '無失誤就有第三顆星' : '失誤 2 次以內可拿兩星');
-  // 章末給一個小結：章節是這版新增的結構，走完一章要讓玩家感覺到「一段結束了」
-  const k = chapterOf(level);
-  const endOfChapter = level + 1 === chapterEnd(k) && level + 1 < LEVELS.length;
-  showOverlay('<div class="big">' + '★'.repeat(got) + '<span style="color:#3a3227">' + '★'.repeat(3 - got) + '</span></div>' +
-    '<div class="sub">第 ' + (level + 1) + ' 關 · ' + (LEVEL_NAMES[level] || '') + '</div>' +
-    '<div class="sp"></div>' +
-    '<div class="msg">' + (fails === 0 ? '無失誤' : '失誤 ' + fails + ' 次') + '　用時 ' + fmtTime(elapsed) +
-    (best !== undefined && best < elapsed ? '\n最佳 ' + fmtTime(best) : '') + '\n' + hint + '</div>' +
-    (endOfChapter
-      ? '<div class="sp"></div><div class="msg" style="color:var(--gold)">第 ' + (k + 1) + ' 章「' + CHAPTERS[k].name +
-        '」完成　★ ' + starsIn(CHAPTERS[k].from, chapterEnd(k)) + '/' + ((chapterEnd(k) - CHAPTERS[k].from) * 3) +
-        '\n下一章：' + CHAPTERS[k + 1].name + ' —— ' + CHAPTERS[k + 1].sub + '</div>'
-      : '') +
-    '<div class="sp"></div>' +
-    '<button class="primary" data-act="next">下一關</button>' +
-    '<button data-act="retry">重玩本關</button>' +
-    '<button class="ghost" data-act="title">回主畫面</button>');
+  const best = times[String(level)], got = starFor(fails);
+  // 章末給一個小結：走完一章要讓玩家感覺到「一段結束了」
+  const k = chapterOf(level), endOfChapter = level + 1 === chapterEnd(k) && level + 1 < LEVELS.length;
+  showOverlay('<div class="box">' + bigStars(got) +
+    '<div class="sub">' + (fails === 0 ? '一次都沒掉' : '掉了 ' + fails + ' 次') + '　' + fmtTime(elapsed) + (best !== undefined && best < elapsed ? '　最佳 ' + fmtTime(best) : '') + '</div>' +
+    (endOfChapter ? '<div class="sp-s"></div><div class="msg"><b>「' + CHAPTERS[k].name + '」走完了</b>　★ ' + starsIn(CHAPTERS[k].from, chapterEnd(k)) + ' / ' + ((chapterEnd(k) - CHAPTERS[k].from) * 3) +
+        '\n下一章：<b>' + CHAPTERS[k + 1].name + '</b>，' + CHAPTERS[k + 1].sub + '</div>' : '') +
+    skinNews() +
+    '<div class="sp-s"></div><button class="primary" data-act="next">下一關</button>' +
+    '<div class="two"><button data-act="retry">再玩一次</button><button data-act="levels">選關</button></div>' +
+    '<button class="ghost" data-act="title">回主畫面</button></div>', 'half');
+  ringStars(got); newSkin = null;
 }
 function showFinished() {
   state = 'menu';
   const full = totalStars() >= LEVELS.length * 3;
-  showOverlay('<div class="big">全 ' + LEVELS.length + ' 關通關</div><div class="sub">tilt maze cleared</div>' +
-    '<div class="sp"></div>' + progressBar() + '<div class="sp"></div>' +
-    '<div class="msg">' + (full ? '全三星。這盤你已經摸透了。' : '還有星星沒拿到 —— 無失誤才是三星。') + '</div>' +
-    '<div class="sp"></div>' +
-    '<button class="primary" data-act="levels">回頭補星</button>' +
-    '<button class="ghost" data-act="title">回主畫面</button>');
+  showOverlay('<div class="box">' + bigStars(starFor(fails)) + '<h2>' + LEVELS.length + ' 關全部走完</h2><div class="sp-s"></div>' + progressBar() +
+    '<div class="msg">' + (full ? '而且全部三星。這盤你已經摸透了。' : '還有星星沒拿到：一次都沒掉才是三星。') + '</div>' + skinNews() +
+    '<div class="sp-s"></div><button class="primary" data-act="levels">回頭補星</button>' +
+    '<div class="two"><button data-act="retry">再玩一次</button><button data-act="deep">無底洞</button></div>' +
+    '<button class="ghost" data-act="title">回主畫面</button></div>', 'half');
+  ringStars(starFor(fails)); newSkin = null;
+}
+function showDailyDone() {
+  state = 'menu';
+  const got = starFor(fails);
+  showOverlay('<div class="box">' + bigStars(got) + '<h2>今天的盤過了</h2><div class="sub">連續 ' + daily.streak + ' 天　總共 ' + daily.total + ' 盤　' + fmtTime(elapsed) + '</div>' + skinNews() +
+    '<div class="sp-s"></div><button class="primary" data-act="title">回主畫面</button>' +
+    '<button data-act="retry">再玩一次</button></div>', 'half');
+  ringStars(got); newSkin = null;
+}
+function showDeepOver(best) {
+  state = 'menu';
+  showOverlay('<div class="box"><div class="sub">掉到地下</div><h1>' + deep.floor + ' 樓</h1><div class="sub">' + (best ? '<b class="hot">最深紀錄</b>' : '最深 B' + deepBest) + '</div>' + skinNews() +
+    '<div class="sp"></div><button class="primary" data-act="deep">再來一次</button>' +
+    '<button class="ghost" data-act="title">回主畫面</button></div>', 'half');
+  newSkin = null;
 }
 function showPaused() {
-  showOverlay('<h1>暫停</h1><div class="sub">第 ' + (level + 1) + ' 關 · ' + (LEVEL_NAMES[level] || '') + '</div>' +
+  const story = mode === 'story', one = balls.length < 2;
+  showOverlay('<h1>暫停</h1><div class="sub">' + (mode === 'deep' ? '無底洞 B' + deep.floor : mode === 'daily' ? boardName() : '第 ' + (level + 1) + ' 關　' + (LEVEL_NAMES[level] || '')) + '</div>' +
     '<div class="sp"></div>' +
     '<button class="primary" data-act="resume">繼續</button>' +
-    '<button data-act="retry">重玩本關</button>' +
-    '<button data-act="recal">重新校正水平</button>' +
-    '<button class="ghost" data-act="title">回主畫面</button>');
+    '<div class="duo">' +
+    (mode === 'deep' ? '' : '<button data-act="retry">重玩這關</button>') +
+    (story && one && fails >= 3 ? '<button data-act="demo">看一次示範</button>' : '') +
+    (story && fails >= 8 && level + 1 < LEVELS.length ? '<button data-act="skip">跳過這關</button>' : '') +
+    (story ? '<button data-act="levels">選關</button>' : '') + '</div>' +
+    '<div class="seg"><button data-act="sfx">音效　' + (sfxOn ? '開' : '關') + '</button><button data-act="music">音樂　' + (musicOn ? '開' : '關') + '</button></div>' +
+    '<button class="ghost" data-act="title">' + (mode === 'deep' ? '不玩了' : '回主畫面') + '</button>');
+}
+function pauseGame() {
+  if (mode === 'demo') { endDemo(); return; }
+  if (mode === 'show' || (state !== 'playing' && state !== 'ready' && state !== 'falling')) return;
+  pausedFrom = state;
+  state = 'paused';
+  showPaused();
+}
+
+/* ══════════════ 主畫面後面自己滾的那一盤、看示範 ══════════════ */
+let plan = null, demoFails = 0;
+function newScene() {
+  const pool = LEVELS.map((r, i) => i).filter(i => i < 40);
+  level = pickOf(Math.random, pool);
+  mode = 'show';
+  loadBoard(LEVELS[level]);
+  onBoard();
+  plan = botPlan(grid);
+  scene = { state: 'playing' };
+}
+function showNext() { newScene(); state = 'playing'; }
+function botDrive() {
+  if (!plan || ball.done) { setTilt(0, 0); return; }
+  if (state === 'falling') { plan = botPlan(grid); return; }
+  const [x, y] = botTilt(plan, ball);
+  setTilt(x, y); tiltX = x; tiltY = y;
+}
+function sceneStep(dt) {                 // 選單裡也要動，但不能讓整個遊戲以為自己在玩
+  state = scene.state;
+  botDrive();
+  update(dt);
+  if (scene) scene.state = state;
+  state = 'menu';
+}
+function startDemo() {
+  demoFails = fails;
+  mode = 'demo';
+  loadBoard(LEVELS[level]);              // 示範不關燈
+  plan = botPlan(grid);
+  state = 'playing';
+  onBoard();
+  hideOverlay();
+}
+function endDemo() { const f = demoFails; startGame(level); fails = f; }
+function startDaily() {
+  mode = 'daily';
+  const k = dayKey();
+  if (!dailyBoard.cache || dailyBoard.cache.k !== k) { dailyBoard.cache = dailyBoard(k); dailyBoard.cache.k = k; }
+  fails = 0;
+  loadBoard(dailyBoard.cache.rows, { dark: dailyBoard.cache.dark });
+  state = 'ready';
+  onBoard();
+  hideOverlay();
 }
 
 /* ══════════════ 感測器權限 ══════════════ */
 function enableTilt() {
   // iOS 13+ 必須在使用者手勢裡呼叫；拒絕或不支援就退回拖曳操作
+  if (ctrlPref === 'drag') return Promise.resolve();
   try {
     const DOE = window.DeviceOrientationEvent;
     if (DOE && typeof DOE.requestPermission === 'function') {
       return DOE.requestPermission().then(function (res) {
-        if (res === 'granted') { window.addEventListener('deviceorientation', onOrientation); controlMode = 'tilt'; }
+        // ⚠ 這裡不能直接切成傾斜模式：電腦版 Chrome 也有這個函式、也回 granted，但根本沒有感測器 ——
+        //   v11 就是這樣，在電腦上按開始之後方向鍵完全沒反應。收到第一筆真的角度才切（見 onOrientation）。
+        if (res === 'granted') window.addEventListener('deviceorientation', onOrientation);
         else controlMode = 'drag';
       }).catch(function () { controlMode = 'drag'; });
     }
     if (DOE) { window.addEventListener('deviceorientation', onOrientation); }
   } catch (e) {}
   return Promise.resolve();
+}
+// 傾斜玩的時候手不會碰螢幕，手機會以為沒人在用就變暗上鎖 → 玩的時候請它別睡
+let awake = null;
+function keepAwake(on) {
+  try {
+    if (on && !awake && navigator.wakeLock) { awake = {}; navigator.wakeLock.request('screen').then(l => { awake = l; l.addEventListener('release', () => { awake = null; }); }).catch(() => { awake = null; }); }
+    else if (!on && awake && awake.release) { awake.release(); awake = null; }
+  } catch (e) { awake = null; }
 }
 
 /* ══════════════ 強制更新 ══════════════
@@ -2004,25 +3556,40 @@ function forceUpdate() {
 /* ══════════════ 事件 ══════════════ */
 function act(a, el) {
   initAudio();                          // 必須在使用者手勢裡啟動，iOS 才給聲音
+  sfxTap();
   // 離開「重新開始」按鈕就解除待確認狀態，避免下次進設定還停在危險狀態
   if (a !== 'reset') resetArmed = false;
   if (a === 'start') { enableTilt(); startGame(Math.min(cleared, LEVELS.length - 1)); }
   else if (a === 'play') { enableTilt(); startGame(parseInt(el.getAttribute('data-lv'), 10) || 0); }
-  else if (a === 'levels') showLevels();
+  else if (a === 'daily') { enableTilt(); startDaily(); }
+  else if (a === 'deep') { enableTilt(); startDeep(); }
+  else if (a === 'levels') { if (state === 'paused') state = 'menu'; showLevels(); }
+  else if (a === 'skins') showSkins();
+  else if (a === 'skin') { skinId = el.getAttribute('data-id'); lsSet('maze_skin', skinId); showSkins(); }
   else if (a === 'settings') showSettings();
   else if (a === 'howto') showHowTo();
   else if (a === 'title') showTitle();
-  else if (a === 'pause') { if (state === 'playing' || state === 'ready') { state = 'paused'; showPaused(); } }
+  else if (a === 'pause') pauseGame();
   else if (a === 'next') startGame(Math.min(level + 1, LEVELS.length - 1));
-  else if (a === 'retry') startGame(level);
-  else if (a === 'resume') { state = 'playing'; hideOverlay(); }
-  else if (a === 'recal') { recalibrate(); }
-  else if (a === 'sfx') { sfxOn = !sfxOn; lsSet('maze_sfx', sfxOn ? '1' : '0'); if (sfxOn) { unmuteIOS(); tone(660, 0.1, 'triangle', 0.12); } showSettings(); }
+  else if (a === 'retry') retry();
+  else if (a === 'demo') startDemo();
+  else if (a === 'skip') skipLevel();
+  else if (a === 'resume') { state = pausedFrom; if (state !== 'ready') recalibrate(); hideOverlay(); }
+  else if (a === 'recal') recalibrate();
+  else if (a === 'ctrl') { ctrlPref = ctrlPref === 'drag' ? 'auto' : 'drag'; lsSet('maze_ctrl', ctrlPref); controlMode = 'drag'; setTilt(0, 0); if (ctrlPref === 'auto') enableTilt(); showSettings(); }
+  else if (a === 'sfx') { sfxOn = !sfxOn; lsSet('maze_sfx', sfxOn ? '1' : '0'); if (sfxOn) { unmuteIOS(); sfxTap(); } if (state === 'paused') showPaused(); else showSettings(); }
+  else if (a === 'music') { musicOn = !musicOn; lsSet('maze_music', musicOn ? '1' : '0'); if (musicOn) unmuteIOS(); if (state === 'paused') showPaused(); else showSettings(); }
   else if (a === 'reset') {
     if (!resetArmed) { resetArmed = true; showSettings(); }        // 第一次只是舉起，不動資料
     else { resetProgress(); resetArmed = false; showTitle(); }     // 再按一次才真的清
   }
   else if (a === 'update') forceUpdate();
+}
+function retry() { if (mode === 'daily') startDaily(); else if (mode === 'deep') startDeep(); else startGame(level); }
+// 卡太久的人可以先跳過：下一關打開，但這關沒有星
+function skipLevel() {
+  if (level === cleared) { cleared++; saveProgress(); }
+  startGame(Math.min(level + 1, LEVELS.length - 1));
 }
 
 function bindEvents() {
@@ -2034,14 +3601,8 @@ function bindEvents() {
       if (a) act(a, t);
     });
   }
-  // 手機上唯一的遊戲中按鍵。v9 以前只有鍵盤 P，手機玩家根本沒辦法暫停。
   const pauseBtn = document.getElementById('pause');
-  if (pauseBtn && pauseBtn.addEventListener) {
-    pauseBtn.addEventListener('click', function (e) {
-      if (e.stopPropagation) e.stopPropagation();
-      act('pause', pauseBtn);
-    });
-  }
+  if (pauseBtn && pauseBtn.addEventListener) pauseBtn.addEventListener('click', () => act('pause', pauseBtn));
   window.addEventListener('resize', resize);
   if (window.visualViewport && window.visualViewport.addEventListener) {
     // iOS 轉向時 innerHeight 常常晚一拍才對，visualViewport 比較準
@@ -2049,69 +3610,103 @@ function bindEvents() {
   }
   window.addEventListener('keydown', function (e) {
     keys[e.key] = true;
+    const arrow = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].indexOf(e.key) >= 0;
+    if (e.repeat) { if (arrow && e.preventDefault) e.preventDefault(); return; }
+    if (state === 'menu') {
+      const b = (e.key === 'Enter' || e.key === ' ') && panel.querySelector && panel.querySelector('button.primary');
+      if (b) { b.click(); e.preventDefault(); }
+      else if (e.key === 'Escape' && overlayKind === 'full') act('title');
+      return;
+    }
     if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
-      if (state === 'playing' || state === 'ready') { state = 'paused'; showPaused(); }
-      else if (state === 'paused') { state = 'playing'; hideOverlay(); }
-    } else if (state === 'ready') { initAudio(); beginPlay(); }
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].indexOf(e.key) >= 0 && e.preventDefault) e.preventDefault();
+      if (state === 'paused') act('resume'); else pauseGame();
+    } else if (state === 'paused') { if (e.key === 'Enter' || e.key === ' ') act('resume'); }
+    else if (mode === 'demo') endDemo();
+    else if ((e.key === 'r' || e.key === 'R') && mode !== 'deep') retry();
+    else if (state === 'ready') { initAudio(); beginPlay(); keepAwake(true); }
+    if (arrow && e.preventDefault) e.preventDefault();
   });
   window.addEventListener('keyup', function (e) { keys[e.key] = false; });
 
-  // 拖曳操作（電腦滑鼠 / 沒有感測器權限的手機）
-  let dragging = false;
-  function pt(e) {
-    const t = (e.touches && e.touches[0]) || e;
-    return { x: t.clientX, y: t.clientY };
-  }
-  function dragTo(e) {
-    if (!dragging || controlMode === 'tilt') return;
-    const p = pt(e);
-    const cx = ox + board / 2, cy = oy + board / 2;
-    const rad = board / 2;
-    controlMode = 'drag';
-    setTilt(((p.x - cx) / rad) * sens, ((p.y - cy) / rad) * sens);
-  }
-  // ready 狀態下第一次碰畫面＝開球。桌機同一次按下要能直接接著拖曳，
-  // 不然玩家得放開再按一次才動得了盤子。
+  // 手指或滑鼠：按下去的地方當成搖桿中心（沒有感測器、或選了用手指拖）
+  let drag = null;
+  const joy = $('joy'), knob = $('knob');
+  const showJoy = on => { if (document.body && document.body.classList) document.body.classList[on ? 'add' : 'remove']('joyed'); if (joy && joy.classList) { joy.classList[on ? 'add' : 'remove']('on'); if (on) { joy.style.transform = 'translate(' + drag.x + 'px,' + drag.y + 'px)'; knob.style.transform = ''; } } };
   function down(e) {
-    if (state === 'ready') { initAudio(); beginPlay(); }
-    dragging = true; dragTo(e);
+    if (e.target && e.target.closest && e.target.closest('button,input,#panel')) return;
+    if (mode === 'show' || state === 'menu' || state === 'paused') return;
+    if (mode === 'demo') { endDemo(); return; }
+    if (state === 'ready') { initAudio(); beginPlay(); keepAwake(true); }
+    if (controlMode === 'tilt') return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    controlMode = 'drag';
+    showJoy(true);
   }
-  function up() { dragging = false; if (controlMode === 'drag') setTilt(0, 0); }
-  if (cv && cv.addEventListener) {
-    cv.addEventListener('mousedown', down);
-    cv.addEventListener('mousemove', dragTo);
-    cv.addEventListener('touchstart', function (e) { down(e); if (e.preventDefault) e.preventDefault(); }, { passive: false });
-    cv.addEventListener('touchmove', function (e) { dragTo(e); if (e.preventDefault) e.preventDefault(); }, { passive: false });
-    cv.addEventListener('touchend', up);
+  function move(e) {
+    if (!drag || e.pointerId !== drag.id || controlMode === 'tilt') return;
+    controlMode = 'drag';
+    const R = 62 / sens, dx = (e.clientX - drag.x) / R, dy = (e.clientY - drag.y) / R, d = Math.hypot(dx, dy), k = d > 1 ? 1 / d : 1;
+    setTilt(dx * k, dy * k);
+    if (knob && knob.style) knob.style.transform = 'translate(' + dx * k * 44 + 'px,' + dy * k * 44 + 'px)';
   }
-  window.addEventListener('mouseup', up);
-  window.addEventListener('blur', function () { dragging = false; if (state === 'playing') { state = 'paused'; showPaused(); } });
+  function up(e) {
+    if (!drag || (e && e.pointerId !== undefined && e.pointerId !== drag.id)) return;
+    drag = null; showJoy(false);
+    if (controlMode === 'drag') setTilt(0, 0);
+  }
+  window.addEventListener('pointerdown', down);
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+  const away = () => { up(); for (const k in keys) keys[k] = false; if (state === 'playing' || state === 'falling') pauseGame(); };
+  window.addEventListener('blur', away);
+  if (document.addEventListener) {
+    document.addEventListener('visibilitychange', () => { if (document.hidden) away(); });
+    document.addEventListener('contextmenu', e => e.preventDefault());
+  }
 }
 
 /* ══════════════ 主迴圈 ══════════════ */
-let lastT = 0;
+let lastT = 0, spinN = 0;
 function frame(t) {
   const dt = lastT ? Math.min(0.1, (t - lastT) / 1000) : 0.016;
   lastT = t;
-  keyTilt();
+  const full = overlayKind === 'full';          // 整頁選單蓋著，後面不用動也不用畫
   if (state === 'menu') {
-    /* 主畫面背後的盤子緩慢擺動。
-       這不是裝飾：標題畫面在教「這個遊戲是傾斜盤子」，一張靜止的圖說不出這件事。
-       幅度刻意小（±0.18），只是呼吸，不是在演。 */
-    menuT += dt;
-    tiltX = Math.sin(menuT * 0.55) * 0.18;
-    tiltY = Math.cos(menuT * 0.41) * 0.18;
-  } else if (state !== 'paused') update(dt);
-  draw();
+    if (full) { if (spinning.length && ++spinN % 2) spinBalls(dt * 2); }
+    else if (scene) sceneStep(dt);
+    else { tiltX *= 1 - Math.min(1, dt * 5); tiltY *= 1 - Math.min(1, dt * 5); if (anim < 9) anim += dt; if (flash > 0) flash = Math.max(0, flash - dt * 1.9); }
+  } else if (state !== 'paused') {
+    if (mode === 'demo') botDrive(); else keyTilt(dt);
+    if (mode === 'deep') deepTick(dt);
+    update(dt);
+  }
+  if (!full) { animate(dt); hudTick(); draw(); }
+  rollSound();
+  music.tick();
   requestAnimationFrame(frame);
+}
+// 無底洞換層的動畫：往終點洞裡掉 → 新的一層從中間長出來；新的一層看一下地形才放球
+function deepTick(dt) {
+  if (state === 'cleared') {
+    zoomDir = -1; zoomT = Math.max(0, Math.min(1, (anim - .3) / (CLEAR_TIME - .3)));
+    if (deep.snd !== deep.floor && zoomT > 0) { deep.snd = deep.floor; sfxDrop(); }
+  } else if (zoomDir > 0) { zoomT = Math.max(0, zoomT - dt * 2.2); if (!zoomT) zoomDir = 0; }
+  if (state === 'ready' && deep.floor > 1) {
+    deep.wait -= dt;
+    if (deep.wait <= 0) { state = 'playing'; accumulator = 0; onHud(); if (deep.up) { deep.up = 0; pop(ball.x, ball.y, '多一顆球'); sfxLamp(); } }
+  }
+  if (cv && cv.style) {
+    const G = zoomDir < 0 ? goalCell : startCell, S = board + MG * 2;
+    cv.style.transformOrigin = zoomDir ? ((G.c + .5) * cellPx + MG) / S * 100 + '% ' + ((G.r + .5) * cellPx + MG) / S * 100 + '%' : '';
+    cv.style.opacity = zoomDir ? String(1 - zoomT) : '';
+  }
 }
 
 function init() {
   resize();
   bindEvents();
-  grid = parseLevel(LEVELS[0]).grid;   // 讓標題畫面背後有東西可看
-  wallEdge = computeWallEdge(grid);
+  setTheme(THEMES[0]);
   showTitle();
   requestAnimationFrame(frame);
   if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
