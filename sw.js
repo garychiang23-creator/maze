@@ -1,7 +1,7 @@
 'use strict';
 // 離線快取：HTML 走「網路優先」（有網拿最新版），其餘「快取優先」
 // 改版時把 CACHE 版本號 +1，舊快取會自動清掉
-const CACHE = 'maze-v12';
+const CACHE = 'maze-v13';
 const ASSETS = [
   './',
   './index.html',
@@ -17,10 +17,12 @@ self.addEventListener('install', e => {
   );
 });
 
+// 同一個網域（garychiang23-creator.github.io）還有家裡其他網頁（行程、帳本、其他遊戲），
+// Cache Storage 是整個網域共用的：只刪自己的舊版，別人的快取不碰。
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k.startsWith('maze-') && k !== CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });

@@ -1461,7 +1461,7 @@ function resetProgress() {
    關卡結構整個換掉之後，那份進度會把玩家直接送到最難的一關 —— 所以由程式主動作廢。
    ⚠ 動到**既有**關卡的內容才 +1；在後面加新關卡不用（v12 加了 20 關，版本沒動）。 */
 const LEVELS_VERSION = 5;
-const APP_VERSION = 'v12';     // 與 sw.js 的 CACHE 版本同步，顯示在主畫面底部供回報用
+const APP_VERSION = 'v13';     // 與 sw.js 的 CACHE 版本同步，顯示在主畫面底部供回報用
 let progressWiped = false;
 function migrateProgress() {
   const savedVer = parseInt(lsGet('maze_lv_ver', '0'), 10) || 0;
@@ -3528,7 +3528,8 @@ function keepAwake(on) {
 }
 
 /* ══════════════ 強制更新 ══════════════
-   最後手段：砍掉所有快取、註銷 sw，再用帶時戳的網址重載。
+   最後手段：砍掉迷宮自己的快取、註銷迷宮自己的 sw，再用帶時戳的網址重載。
+   同一個網域還有家裡其他網頁（行程、帳本、其他遊戲），快取和 sw 註冊是共用的：別人的不碰。
    給「重開好幾次還是舊版」的情況用 —— 玩家不該需要去系統設定清網站資料。 */
 function forceUpdate() {
   const done = function () {
@@ -3539,12 +3540,13 @@ function forceUpdate() {
     const jobs = [];
     if (typeof caches !== 'undefined' && caches.keys) {
       jobs.push(caches.keys().then(function (ks) {
-        return Promise.all(ks.map(function (k) { return caches.delete(k); }));
+        return Promise.all(ks.filter(function (k) { return k.indexOf('maze-') === 0; }).map(function (k) { return caches.delete(k); }));
       }));
     }
     if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+      var mine = new URL('./', location.href).href;
       jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) {
-        return Promise.all(rs.map(function (r) { return r.unregister(); }));
+        return Promise.all(rs.filter(function (r) { return r.scope.indexOf(mine) === 0; }).map(function (r) { return r.unregister(); }));
       }));
     }
     if (!jobs.length) return done();
